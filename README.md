@@ -1,0 +1,158 @@
+# Digital Gogo
+
+**Wisdom at your fingertips.** A personal AI assistant that organises everyday life, shows its work, asks before anything consequential, and reports honestly when it's done.
+
+Built with Next.js 16 (App Router, TypeScript), Tailwind CSS 4, Supabase (Postgres, Auth, Storage, Realtime) and a configurable model provider (Anthropic Claude by default, or any OpenAI-compatible API).
+
+---
+
+## What works
+
+| Area | What you get |
+| --- | --- |
+| **Accounts** | Email + password sign-up and sign-in, Google sign-in (via Supabase), email confirmation, forgot/reset password, sign-out, change name/email/password/photo, delete account. Sessions persist via secure cookies; every app route is protected. |
+| **Chat** | Persistent conversations, streaming replies, a "Reading… / Read" receipt, an expandable execution trace with real step statuses, rich cards (itinerary, comparison, checklist, research summary, calendar), image/text/PDF attachments, voice input (Web Speech API), conversation list, rename and delete. |
+| **Agent backend** | Server-side tool loop: context retrieval → planning → tool selection → execution → approval checkpoints → verification → result → activity logging. Tools are fixed server functions with zod-validated inputs, timeouts and retries. Model output is never executed as code. |
+| **Session window** | Website tasks (flights, hotels, shopping, forms) open a session window with a session ID, live-typed fields, Plan / minimise / close and a real link for live results. Emails and messages open a compose window that types the draft and stops before Send. |
+| **Approvals** | Approve / Edit / Reject cards for emails, messages, bookings, purchases, payments, forms. With Gmail or Outlook connected, approving **really sends** the email and then **verifies** it reached the Sent folder ("Confirmed"). Without a connection it is honestly recorded as "Approved · not sent". |
+| **Connected services** | Real OAuth for Gmail, Google Calendar and Outlook (mail + calendar). Tokens are AES-256-GCM encrypted and readable only by the server. Disconnect revokes access. Services without an adapter (WhatsApp, mobile money, prepaid electricity) show a clear disconnected state. |
+| **Home** | Time-aware greeting, large prompt box, suggested prompts, Action Cards generated from real data (approvals waiting, overdue tasks, bills due soon, follow-ups, trips, due routines, real calendar clashes), customisable panels (add, remove, reorder, item count), recent activity. |
+| **Projects** | Create, rename, archive, delete; private file uploads (text, CSV, JSON and PDF are read by Gogo); project-scoped conversations that never mix with other projects; milestones; decisions; pending approvals. |
+| **Tasks & routines** | Tasks with due date/time, priority, category, reminders, and recurrence (daily, weekdays, weekly, monthly, custom every N days/weeks/months). Reusable routines with instructions, required inputs, trigger, schedule, permission level, and an explicit on/off confirmation. |
+| **Reminders & schedules** | Delivered in-app (and by email if enabled) by a scheduled job (`/api/cron`) and, while the app is open, by a per-user tick. Due routines run server-side on schedule; anything consequential still waits for approval. |
+| **Activity** | Every action with honest statuses: Suggested, Drafted, Awaiting approval, Approved, Rejected, In progress, Submitted, Confirmed, Blocked, Failed. Filter by date, category, status; every entry links to its conversation, task or project. |
+| **Settings** | Account, personalisation (name, tone, language, country, city, time zone, currency, date format), live currency converter with rate timestamp, memory review (confirm/edit/delete), connected services, notification toggles, export all data (JSON), delete account, light/dark/system theme. |
+| **African context** | Currencies USD, ZAR, ZiG, BWP, KES, NGN, GHS, GBP, EUR, AED; African time zones and countries; live exchange rates from open.er-api.com with timestamps (ZiG is looked up as ZWG). Integrations are modular adapters so local providers can be added. |
+| **Design** | Hark-inspired: live time-of-day sky, frosted glass, floating Chat/Projects tabs, big clock in chat, collapsible side navigation, mobile bottom tabs, light and dark themes, the Digital Gogo palette and a restrained Great Zimbabwe chevron motif. |
+
+## Honest limits (by design)
+
+- **The browser session window is a preview.** Gogo does not drive a live browser. It shows exactly what it set up from your request and gives you a real link (e.g. Google Flights with your route and dates). The window is labelled "Preview" and never shows invented prices or results. To make it real, connect a headless-browser service and stream real screenshots into the same window (see `components/chat/SessionWindow.tsx`).
+- **Bookings, purchases and payments can't be executed** until a provider adapter exists. Approving one records your decision and creates a task for you to complete it.
+- **WhatsApp, mobile money and prepaid electricity** have no adapters yet, so they always show "Not connected". See *Adding a service adapter* below.
+- **Live web research** needs a `TAVILY_API_KEY`. Without it, Gogo answers from its own knowledge and labels research "not live-checked".
+
+---
+
+## Setup
+
+### 1. Supabase
+
+1. Create a project at [supabase.com](https://supabase.com).
+2. Run the migration: open **SQL Editor**, paste `supabase/migrations/0001_init.sql`, and run it. (Or with the Supabase CLI: `supabase link` then `supabase db push`.)
+3. **Authentication → URL Configuration**: set **Site URL** to your app URL (e.g. `http://localhost:3000`) and add `http://localhost:3000/auth/callback` (plus your production URL's `/auth/callback`) to **Redirect URLs**.
+4. *(Optional)* **Authentication → Providers → Google**: enable it to show "Continue with Google" sign-in. (This is separate from connecting Gmail.)
+5. Copy the project URL, anon key and service-role key from **Project Settings → API**.
+
+### 2. Environment
+
+```bash
+cp .env.example .env.local
+```
+
+Fill in at least:
+
+- `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
+- `ANTHROPIC_API_KEY` (or `AI_PROVIDER=openai` with `OPENAI_API_KEY` and `OPENAI_MODEL`)
+- `TOKEN_ENCRYPTION_KEY` (`openssl rand -base64 32`)
+- `CRON_SECRET` (any long random string)
+- `NEXT_PUBLIC_APP_URL`
+
+Everything else is optional; each integration stays "Not connected" until configured.
+
+### 3. Run
+
+```bash
+npm install
+npm run dev        # http://localhost:3000
+npm run build && npm start   # production
+npm test           # RLS isolation + agent loop tests (no external services needed)
+```
+
+Requires Node.js 20.9 or later.
+
+### 4. Deploy (Vercel)
+
+1. Import the repo, add the environment variables, deploy.
+2. `vercel.json` schedules `/api/cron` every 10 minutes. Set `CRON_SECRET` in Vercel and it's sent automatically. (On the Hobby plan, Vercel limits cron frequency; use a paid plan or any external scheduler that calls `GET /api/cron` with `Authorization: Bearer $CRON_SECRET`.)
+3. Update the Supabase Site URL and Redirect URLs to the production domain.
+
+### 5. Optional integrations
+
+**Gmail + Google Calendar**
+1. Google Cloud Console → create a project → enable **Gmail API** and **Google Calendar API**.
+2. OAuth consent screen: add scopes `gmail.readonly`, `gmail.send`, `calendar.readonly`, `openid`, `email`. (Gmail scopes are restricted; for public release Google requires verification. In testing mode add your test users.)
+3. Credentials → OAuth client ID (Web application). Authorised redirect URI: `{NEXT_PUBLIC_APP_URL}/api/integrations/google/callback`.
+4. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+
+**Microsoft Outlook (mail + calendar)**
+1. Microsoft Entra ID → App registrations → New registration. Redirect URI (Web): `{NEXT_PUBLIC_APP_URL}/api/integrations/microsoft/callback`.
+2. API permissions (Microsoft Graph, delegated): `offline_access`, `User.Read`, `Mail.Read`, `Mail.Send`, `Calendars.Read`.
+3. Certificates & secrets → new client secret. Set `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, and `MICROSOFT_TENANT` (`common` for personal + work accounts).
+
+**Live web research**: set `TAVILY_API_KEY` ([tavily.com](https://tavily.com)).
+
+**Email notifications**: set `RESEND_API_KEY` and `EMAIL_FROM` ([resend.com](https://resend.com)), then users can turn on email notifications in Settings.
+
+---
+
+## Architecture
+
+```
+src/
+  proxy.ts                      Session refresh + route protection (Next 16 "proxy", formerly middleware)
+  app/
+    (auth)/                     login, signup, forgot-password, reset-password
+    auth/                       callback (PKCE/OAuth), confirm (token_hash), signout
+    (app)/                      home, chat, chat/[id], projects, projects/[id], tasks, activity, settings
+    api/
+      agent/                    POST: streams the agent run as NDJSON events
+      approvals/[id]/           POST approve|reject → executes + verifies
+      integrations/[provider]/  connect, callback (OAuth); disconnect; status
+      files/                    project file upload (Storage) + text extraction; signed download; delete
+      calendar/  fx/  export/  account/  reminders/tick/  cron/
+  lib/
+    agent/provider.ts           Model-provider abstraction (Anthropic, OpenAI-compatible)
+    agent/tools.ts              Tool registry (zod schemas, availability, timeouts)
+    agent/prompt.ts             Context retrieval + system prompt
+    agent/run.ts                The agent loop, run/step persistence, retries
+    integrations/oauth.ts       OAuth (Google, Microsoft), encrypted tokens, refresh, revoke
+    integrations/adapters.ts    Gmail / Outlook send + verify, email search, calendar events
+    server/                     approvals, reminders, logging/notifications, FX, search, files, crypto
+    dates.ts                    Time-zone-aware dates, recurrence, schedules
+  components/
+    app/                        store (data + realtime + streaming), Shell, modals
+    chat/                       ChatView, Composer, Cards, SessionWindow
+    views/                      Home, Projects, Tasks, Activity, Settings
+supabase/migrations/0001_init.sql
+tests/                          rls.test.mjs (PGlite), agent.test.ts (mock model servers)
+```
+
+### Agent events (NDJSON from `/api/agent`)
+
+`conv` (conversation id) → `step` (execution trace updates) → `text` (streamed deltas) → `ref` (task/approval/routine/project/connect cards) → `session` (session window) → `sources` (web results) → `done` | `error`.
+
+### Data model
+
+`profiles`, `user_preferences`, `memories`, `projects`, `project_files`, `conversations`, `messages`, `agent_runs`, `agent_run_steps`, `tasks`, `automations`, `approvals`, `activity_logs`, `notifications`, `connected_services`, plus server-only `service_tokens` and `oauth_states`.
+
+### Security
+
+- **Row Level Security on every user table**: users can only read and write their own rows. Triggers stop rows from pointing at another user's project or conversation. `tests/rls.test.mjs` checks this.
+- **OAuth tokens** are encrypted (AES-256-GCM) in `service_tokens`, a table with RLS and no policies, so only the server's service role can read it. Users can see that a service is connected but can't read tokens or fake a connection.
+- **Server-only secrets**: API keys and the service-role key are never sent to the browser (`server-only` imports enforce this).
+- **Validated inputs** on every API route and tool (zod). The model can only call fixed tools; it can't run code or reach arbitrary URLs.
+- **Approval-first**: consequential actions are drafted and wait for the user. A double-click can't send twice (the approval is claimed atomically before sending).
+- **Verified outcomes**: an email is "Confirmed" only after Gogo finds it in the Sent folder; otherwise "Submitted" or "Failed".
+- Private project files live in a private Storage bucket under the user's folder, downloaded via short-lived signed URLs.
+
+### Adding a service adapter
+
+1. Add the service to `src/lib/services.ts` (name, icon, permissions, scopes, provider).
+2. If it uses OAuth, add the provider's endpoints in `lib/integrations/oauth.ts`.
+3. Implement its operations in `lib/integrations/adapters.ts`, returning a verified status.
+4. Wire execution into `lib/server/approvals.ts` (for actions that need approval) and/or add a tool in `lib/agent/tools.ts` with `available: (ctx) => ctx.connected.has("your_service")`.
+
+### Changing the model
+
+Set `AI_PROVIDER` and the matching keys. To add another provider, implement `ModelProvider` in `lib/agent/provider.ts`.

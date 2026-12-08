@@ -1,0 +1,13 @@
+import "server-only";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { env } from "@/lib/env";
+
+let admin: SupabaseClient | null = null;
+
+/** Service-role client. Bypasses RLS: use only for token storage, cron jobs and account deletion,
+ *  and always scope queries to an explicit user_id. */
+export function supabaseAdmin(): SupabaseClient | null {
+  if (!env.serviceRole() || !env.supabaseUrl()) return null;
+  if (!admin) admin = createClient(env.supabaseUrl(), env.serviceRole(), { auth: { persistSession: false, autoRefreshToken: false } });
+  return admin;
+}
