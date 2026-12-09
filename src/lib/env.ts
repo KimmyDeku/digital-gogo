@@ -15,6 +15,7 @@ export const env = {
   openaiKey: () => get("OPENAI_API_KEY"),
   openaiBase: () => (get("OPENAI_BASE_URL") || "https://api.openai.com/v1").replace(/\/$/, ""),
   openaiModel: () => get("OPENAI_MODEL"),
+  browserProvider: () => get("BROWSER_PROVIDER").toLowerCase(),
   tokenKey: () => get("TOKEN_ENCRYPTION_KEY"),
   cronSecret: () => get("CRON_SECRET"),
   googleId: () => get("GOOGLE_CLIENT_ID"),
@@ -25,4 +26,5 @@ export const env = {
   tavilyKey: () => get("TAVILY_API_KEY"),
   resendKey: () => get("RESEND_API_KEY"),
   emailFrom: () => get("EMAIL_FROM"),
+  demoEnabled: () => get("DEMO_MODE") !== "off",
 };

@@ -34,12 +34,13 @@ function GoogleButton({ next }: { next: string }) {
 }
 const Or = () => <div className="or"><span>or</span></div>;
 
-export function LoginForm() {
+export function LoginForm({ demo = false }: { demo?: boolean }) {
   const router = useRouter(); const sp = useSearchParams();
   const next = sp.get("next") && sp.get("next")!.startsWith("/") && !sp.get("next")!.startsWith("//") ? sp.get("next")! : "/home";
   const [email, setEmail] = useState(""); const [pw, setPw] = useState("");
   const [err, setErr] = useState(sp.get("error") || ""); const [busy, setBusy] = useState(false);
   return (
+    <>
     <form onSubmit={async (e) => {
       e.preventDefault(); setBusy(true); setErr("");
       const { error } = await supabaseBrowser().auth.signInWithPassword({ email: email.trim(), password: pw });
@@ -58,6 +59,8 @@ export function LoginForm() {
       <button className="btn primary wide" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
       <p className="auth-switch">New to Digital Gogo? <Link href="/signup">Create an account</Link></p>
     </form>
+    {demo && (<form action="/auth/demo" method="post"><Or /><button className="btn wide">Skip sign in (demo)</button></form>)}
+    </>
   );
 }
 

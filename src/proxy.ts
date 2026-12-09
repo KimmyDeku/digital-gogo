@@ -5,6 +5,8 @@ const PUBLIC = ["/login", "/signup", "/forgot-password", "/auth", "/api/cron", "
 
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });
+  // Demo mode (set by "Skip sign in"): pages work without Supabase; API routes still need a real session.
+  if (request.cookies.get("gogo-demo")?.value === "1" && !request.nextUrl.pathname.startsWith("/api/") && request.nextUrl.pathname !== "/setup") return response;
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !key) {
     if (request.nextUrl.pathname !== "/setup") return NextResponse.redirect(new URL("/setup", request.url));

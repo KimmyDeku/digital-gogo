@@ -1,10 +1,19 @@
 import { redirect } from "next/navigation";
+import { cookies } from "next/headers";
+import { DEMO_COOKIE, DEMO_EMAIL, DEMO_USER_ID, demoPrefs, demoProfile } from "@/lib/demo";
 import { getUser } from "@/lib/supabase/server";
 import { GogoProvider } from "@/components/app/store";
 import { Shell } from "@/components/app/Shell";
 import type { Prefs, Profile } from "@/lib/types";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
+  if ((await cookies()).get(DEMO_COOKIE)?.value === "1") {
+    return (
+      <GogoProvider demo userId={DEMO_USER_ID} email={DEMO_EMAIL} initialProfile={demoProfile()} initialPrefs={demoPrefs()}>
+        <Shell>{children}</Shell>
+      </GogoProvider>
+    );
+  }
   const { supabase, user } = await getUser();
   if (!user) redirect("/login");
   let [{ data: profile }, { data: prefs }] = await Promise.all([
