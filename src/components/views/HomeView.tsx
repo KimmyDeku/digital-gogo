@@ -84,7 +84,10 @@ export function HomeView() {
 
   return (
     <div className="view">
-      {g.integrations?.ai && <div className="banner">Gogo can’t reply yet: the server’s AI provider isn’t configured ({g.integrations.ai}).</div>}
+      {(g.integrations?.ai || g.integrations?.local) && <div className="banner">
+        {g.integrations.ai && <><b>Preview mode.</b> No AI key is set, so Gogo’s replies are scripted examples, though everything it creates is real. Add <code className="code">ANTHROPIC_API_KEY</code> to <code className="code">.env.local</code> for full answers. </>}
+        {g.integrations.local && <><b>Local mode.</b> Your account and data are saved on this computer in the <code className="code">.data</code> folder, with no database needed.</>}
+      </div>}
       <header className="hello"><div>
         <div className="eyebrow"><span className="eyebrow-dot" /> YOUR PERSONAL ASSISTANT</div>
         <h1>{greet}{name ? `, ${name}` : ""}. What shall we take care of today?</h1>

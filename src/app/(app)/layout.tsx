@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { DEMO_COOKIE, DEMO_EMAIL, DEMO_USER_ID, demoPrefs, demoProfile } from "@/lib/demo";
 import { getUser } from "@/lib/supabase/server";
 import { GogoProvider } from "@/components/app/store";
+import { LOCAL_MODE } from "@/lib/local/mode";
 import { Shell } from "@/components/app/Shell";
 import type { Prefs, Profile } from "@/lib/types";
 
@@ -15,7 +16,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     );
   }
   const { supabase, user } = await getUser();
-  if (!user) redirect("/login");
+  if (!user) redirect(LOCAL_MODE ? "/login?expired=1" : "/login");
   let [{ data: profile }, { data: prefs }] = await Promise.all([
     supabase.from("profiles").select("id,full_name,avatar_url").eq("id", user.id).maybeSingle(),
     supabase.from("user_preferences").select("*").eq("user_id", user.id).maybeSingle(),

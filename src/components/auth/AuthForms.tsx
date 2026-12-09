@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase/client";
+import { LOCAL_MODE } from "@/lib/local/mode";
 
 const origin = () => (typeof window !== "undefined" ? window.location.origin : "");
 const nicer = (m: string) =>
@@ -23,6 +24,7 @@ function Field(p: { id: string; label: string; type?: string; value: string; set
 }
 function GoogleButton({ next }: { next: string }) {
   const [busy, setBusy] = useState(false); const [err, setErr] = useState("");
+  if (LOCAL_MODE) return null;
   return (<>
     <button type="button" className="btn wide" disabled={busy} onClick={async () => {
       setBusy(true); setErr("");
@@ -32,7 +34,8 @@ function GoogleButton({ next }: { next: string }) {
     {err && <p className="form-error" role="alert">{err}</p>}
   </>);
 }
-const Or = () => <div className="or"><span>or</span></div>;
+const Or = () => (LOCAL_MODE ? null : <div className="or"><span>or</span></div>);
+const LocalNote = () => (LOCAL_MODE ? <p className="form-ok">Running locally: your account and data are saved on this computer. No database setup needed.</p> : null);
 
 export function LoginForm({ demo = false }: { demo?: boolean }) {
   const router = useRouter(); const sp = useSearchParams();
@@ -51,6 +54,8 @@ export function LoginForm({ demo = false }: { demo?: boolean }) {
       <p className="muted">Sign in to pick up where you left off.</p>
       {sp.get("signed_out") && <p className="form-ok">You’ve signed out.</p>}
       {sp.get("reset") && <p className="form-ok">Your password was changed. Sign in with the new one.</p>}
+      {sp.get("expired") && <p className="form-ok">Please sign in again.</p>}
+      <LocalNote />
       <GoogleButton next={next} /><Or />
       <Field id="email" label="Email" type="email" value={email} set={setEmail} auto="email" />
       <Field id="password" label="Password" type="password" value={pw} set={setPw} auto="current-password" />
@@ -80,6 +85,7 @@ export function SignupForm() {
     }}>
       <h1>Create your account</h1>
       <p className="muted">Gogo keeps track of bills, follow-ups, trips and reminders, and asks before anything is sent, booked or paid.</p>
+      <LocalNote />
       <GoogleButton next="/home" /><Or />
       <Field id="name" label="Your name" value={name} set={setName} auto="name" />
       <Field id="email" label="Email" type="email" value={email} set={setEmail} auto="email" />
@@ -92,6 +98,10 @@ export function SignupForm() {
 }
 
 export function ForgotForm() {
+  if (LOCAL_MODE) return (<div><h1>Reset your password</h1><p className="muted">Password reset emails need Supabase. In local mode your account lives on this computer: if you’ve forgotten the password, create a new account, or delete the <code className="code">.data</code> folder to start fresh.</p><p className="auth-switch"><Link href="/login">Back to sign in</Link></p></div>);
+  return <ForgotEmailForm />;
+}
+function ForgotEmailForm() {
   const [email, setEmail] = useState(""); const [sent, setSent] = useState(false); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
   if (sent) return (<div><h1>Check your email</h1><p className="muted">If there’s an account for <b>{email}</b>, a link to reset your password is on its way.</p><p className="auth-switch"><Link href="/login">Back to sign in</Link></p></div>);
   return (

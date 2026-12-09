@@ -25,7 +25,7 @@ export interface LiveRun {
 }
 export interface SessView { session: BrowserSession; animate: boolean; min: boolean; plan: boolean; convId: string | null }
 export interface OutAttachment { name: string; kind: "image" | "text" | "pdf" | "file"; mediaType?: string; data?: string; text?: string }
-export interface Integrations { google: string | null; microsoft: string | null; webSearch: boolean; emailNotifications: boolean; ai: string | null }
+export interface Integrations { local: boolean; google: string | null; microsoft: string | null; webSearch: boolean; emailNotifications: boolean; ai: string | null }
 
 interface Store extends Tables {
   userId: string; email: string; profile: Profile; prefs: Prefs; fmt: Fmt; loaded: boolean; integrations: Integrations | null;
@@ -76,7 +76,7 @@ export function GogoProvider({ userId, email, initialProfile, initialPrefs, demo
       const seed = saved?.data ? null : demoData();
       setData(saved?.data || seed!.data); setMessages(saved?.messages || seed!.messages);
       if (saved?.prefs) setPrefs(saved.prefs); if (saved?.profile) setProfile(saved.profile);
-      setIntegrations({ google: "Not available in the demo", microsoft: "Not available in the demo", webSearch: false, emailNotifications: false, ai: null });
+      setIntegrations({ google: "Not available in the demo", microsoft: "Not available in the demo", webSearch: false, emailNotifications: false, ai: null, local: false });
       setLoaded(true); setHydrated(true);
       return;
     }

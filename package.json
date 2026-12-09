@@ -12,6 +12,7 @@
     "test:rls": "node tests/rls.test.mjs",
     "test:agent": "tsx --conditions=react-server --tsconfig tsconfig.json tests/agent.test.ts",
     "test:browser": "tsx --conditions=react-server --tsconfig tsconfig.json tests/browser.test.ts",
+    "test:local": "node tests/local.test.mjs",
     "test": "npm run test:rls && npm run test:agent && npm run test:browser"
   },
   "engines": {

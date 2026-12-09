@@ -34,7 +34,31 @@ Built with Next.js 16 (App Router, TypeScript), Tailwind CSS 4, Supabase (Postgr
 
 ---
 
-## Setup
+## Quick start (no setup needed)
+
+```bash
+npm install
+npm run dev
+```
+
+Open http://localhost:3000, choose **Create an account**, and you're in. That's all.
+
+With no Supabase settings, Digital Gogo runs in **local mode**:
+
+- Accounts, conversations, tasks, projects and uploaded files are saved on your computer in the `.data` folder (passwords are hashed; sessions use a signed cookie).
+- Each account only sees its own data, as in the Supabase version (`npm run test:local` checks this).
+- Google sign-in and password-reset emails need Supabase, so they're hidden. Change your password in Settings.
+- To start fresh, stop the app and delete the `.data` folder.
+
+With no AI key, Gogo runs in **preview mode**. It recognises a few kinds of request (flights, hotels, reminders, emails, currency conversion, projects, "plan my week") and uses the real tools for them, so the session window, tasks, connect cards, approvals and activity log all work. Every reply is labelled as scripted. For real answers to anything, add an AI key:
+
+```bash
+echo "ANTHROPIC_API_KEY=your-key" > .env.local   # then restart npm run dev
+```
+
+Local mode is meant for trying Gogo on one computer. For a hosted, multi-user deployment, use Supabase as below; the app switches automatically when the Supabase settings are present (restart after adding them).
+
+## Setup with Supabase (for hosting)
 
 ### 1. Supabase
 
@@ -67,6 +91,7 @@ npm install
 npm run dev        # http://localhost:3000
 npm run build && npm start   # production
 npm test           # RLS isolation + agent loop tests (no external services needed)
+npm run test:local # local-mode accounts and isolation (needs the app running: BASE=http://localhost:3000)
 ```
 
 Requires Node.js 20.9 or later.

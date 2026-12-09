@@ -7,6 +7,7 @@ import { Icon } from "@/components/ui/icons";
 import { Modal } from "@/components/ui/Modal";
 import { ConnectModal } from "@/components/app/modals";
 import { supabaseBrowser } from "@/lib/supabase/client";
+import { LOCAL_MODE } from "@/lib/local/mode";
 import { SERVICES } from "@/lib/services";
 import { COUNTRIES, CURRENCIES, LANGUAGES, TIMEZONES, type Prefs } from "@/lib/types";
 import { fmtDay, rel } from "@/lib/dates";
@@ -61,8 +62,8 @@ function Account() {
     <form className="setrow" onSubmit={async (e) => {
       e.preventDefault(); if (email.trim() === g.email) return; setBusy("email");
       const { error } = await sb.auth.updateUser({ email: email.trim() }, { emailRedirectTo: `${location.origin}/auth/callback?next=/settings` });
-      setBusy(""); g.toast(error ? error.message : "Check both inboxes to confirm the change.");
-    }}><div className="grow field" style={{ margin: 0 }}><label htmlFor="a-email">Email</label><input className="input" id="a-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} /><span className="hint">Changing it sends a confirmation link.</span></div><button className="btn sm" style={{ alignSelf: "flex-end" }} disabled={busy === "email"}>Update</button></form>
+      setBusy(""); g.toast(error ? error.message : LOCAL_MODE ? "Email updated" : "Check both inboxes to confirm the change.");
+    }}><div className="grow field" style={{ margin: 0 }}><label htmlFor="a-email">Email</label><input className="input" id="a-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} /><span className="hint">{LOCAL_MODE ? "Used to sign in on this computer." : "Changing it sends a confirmation link."}</span></div><button className="btn sm" style={{ alignSelf: "flex-end" }} disabled={busy === "email"}>Update</button></form>
     <form className="setrow" onSubmit={async (e) => {
       e.preventDefault(); if (pw.length < 8) { g.toast("Use at least 8 characters."); return; } setBusy("pw");
       const { error } = await sb.auth.updateUser({ password: pw }); setBusy(""); setPw("");

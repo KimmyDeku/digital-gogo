@@ -96,7 +96,7 @@ export async function runAgent(inp: RunInput): Promise<{ conversationId: string;
     for (const m of msgs) { const prev = convo[convo.length - 1]; if (prev && prev.role === m.role) prev.parts.push(...m.parts); else convo.push(m); }
     if (convo[0]?.role === "assistant") convo.shift();
 
-    const provider = getProvider(); providerName = provider.name; modelName = provider.model;
+    const provider = await getProvider(); providerName = provider.name; modelName = provider.model;
     const tools = toolDefs(ctx);
 
     // 4. Plan / select tools / execute, round by round
@@ -138,6 +138,7 @@ export async function runAgent(inp: RunInput): Promise<{ conversationId: string;
   }
   finishUnderstand();
   if (stopped) { error = null; note = "Stopped. Anything Gogo had already done is kept."; }
+  else if (providerName === "preview" && !error) note = "Preview reply: no AI key is set, so this answer was scripted. Everything shown was really created. Add ANTHROPIC_API_KEY to .env.local for full answers.";
   for (const s of steps) if (s.status === "in_progress") { s.status = stopped ? "blocked" : "failed"; s.detail = stopped ? "Stopped by you" : "Didn't finish"; emit({ t: "step", step: { ...s } }); }
   await chain;
 
