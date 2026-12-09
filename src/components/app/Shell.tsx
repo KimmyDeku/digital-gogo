@@ -51,8 +51,8 @@ function SearchPop({ onClose }: { onClose: () => void }) {
   );
 }
 
-function AccountMenu({ onClose, notif }: { onClose: () => void; notif: boolean }) {
-  const g = useGogo(); const router = useRouter(); const [showN, setShowN] = useState(notif);
+function AccountMenu({ onClose }: { onClose: () => void }) {
+  const g = useGogo(); const router = useRouter(); const [showN, setShowN] = useState(false);
   const ns = g.notifications.slice().sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)).slice(0, 40);
   const unread = ns.filter((n) => !n.read);
   if (showN) return (
@@ -72,7 +72,7 @@ function AccountMenu({ onClose, notif }: { onClose: () => void; notif: boolean }
 
 export function Shell({ children }: { children: ReactNode }) {
   const g = useGogo(); const path = usePathname();
-  const [pop, setPop] = useState<"search" | "menu" | "notif" | null>(null);
+  const [pop, setPop] = useState<"search" | "menu" | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   useEffect(() => { try { setCollapsed(localStorage.getItem("gogo-nav") === "collapsed"); } catch { /* ignore */ } }, []);
   useEffect(() => { setPop(null); }, [path]);
@@ -80,7 +80,7 @@ export function Shell({ children }: { children: ReactNode }) {
   }, [g.loaded]);
   useEffect(() => { if (!path.startsWith("/chat") && g.sess) g.setSess(null); // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
-  useEffect(() => { if (!pop) return; const f = (e: MouseEvent) => { const t = e.target as HTMLElement; if (!t.closest(".pop") && !t.closest("[data-pop]")) setPop(null); }; addEventListener("mousedown", f); return () => removeEventListener("mousedown", f); }, [pop]);
+  useEffect(() => { if (!pop) return; const f = (e: MouseEvent) => { const t = e.target as HTMLElement; if (!t.closest(".pop") && !t.closest("[data-pop]")) setPop(null); }; const k = (e: KeyboardEvent) => { if (e.key !== "Escape") return; const cur = pop; setPop(null); (document.querySelector(`[data-pop="${cur}"]`) as HTMLElement | null)?.focus(); }; addEventListener("mousedown", f); addEventListener("keydown", k); return () => { removeEventListener("mousedown", f); removeEventListener("keydown", k); }; }, [pop]);
 
   const chat = path.startsWith("/chat");
   const pend = g.approvals.filter((a) => a.state === "awaiting").length;
@@ -93,26 +93,26 @@ export function Shell({ children }: { children: ReactNode }) {
       <div id="app">
         <header className="topbar">
           <Link className={`round glass ${pend ? "dot-on" : ""}`} href="/home" aria-label={`Home${pend ? `, ${pend} waiting for you` : ""}`} title="Home"><Icon name="home" /></Link>
-          <nav className="tabs-top glass" aria-label="Main"><Link href="/chat" className={chat ? "on" : ""}>Chat</Link><Link href="/projects" className={on("/projects") ? "on" : ""}>Projects</Link></nav>
+          <nav className="tabs-top glass" aria-label="Main"><Link href="/chat" className={chat ? "on" : ""} aria-current={chat ? "page" : undefined}>Chat</Link><Link href="/projects" className={on("/projects") ? "on" : ""} aria-current={on("/projects") ? "page" : undefined}>Projects</Link></nav>
           <div className="top-right">
-            <button className="search-pill glass" data-pop onClick={() => setPop(pop === "search" ? null : "search")} aria-label="Search"><Icon name="search" /><span>Search</span></button>
-            <button className="avatar-btn" data-pop onClick={() => setPop(pop ? null : "menu")} aria-label={`Account menu${unread ? `, ${unread} unread notifications` : ""}`}>
+            <button className="search-pill glass" data-pop="search" aria-haspopup="dialog" aria-expanded={pop === "search"} onClick={() => setPop(pop === "search" ? null : "search")} aria-label="Search"><Icon name="search" /><span>Search</span></button>
+            <button className="avatar-btn" data-pop="menu" aria-haspopup="menu" aria-expanded={pop === "menu"} onClick={() => setPop(pop ? null : "menu")} aria-label={`Account menu${unread ? `, ${unread} unread notifications` : ""}`}>
               {avatar ? <img src={avatar} alt="" /> : <span style={{ display: "grid", placeItems: "center", width: "100%", height: "100%", borderRadius: "50%", background: "var(--gold)", color: "#fff", fontWeight: 600 }}>{(g.profile.full_name || g.email || "?")[0].toUpperCase()}</span>}
               {unread > 0 && <span className="dot" />}
             </button>
           </div>
         </header>
         <nav className={`side-nav glass ${collapsed ? "collapsed" : ""}`} aria-label="Sections">
-          {NAV.map(([h, l, i]) => <Link key={h} href={h} className={on(h) ? "on" : ""} aria-label={l}><Icon name={i} /><span className="tip">{l}</span>{h === "/home" && pend > 0 && <span style={{ position: "absolute", top: 6, right: 6, width: 8, height: 8, borderRadius: "50%", background: "var(--terra)" }} />}</Link>)}
-          <button className="collapse" onClick={() => { const c = !collapsed; setCollapsed(c); try { localStorage.setItem("gogo-nav", c ? "collapsed" : "open"); } catch { /* ignore */ } }} aria-label={collapsed ? "Show navigation" : "Hide navigation"}><Icon name="side" size={18} /></button>
+          {NAV.map(([h, l, i]) => <Link key={h} href={h} className={on(h) ? "on" : ""} aria-label={l} aria-current={on(h) ? "page" : undefined}><Icon name={i} /><span className="tip">{l}</span>{h === "/home" && pend > 0 && <span style={{ position: "absolute", top: 6, right: 6, width: 8, height: 8, borderRadius: "50%", background: "var(--terra)" }} />}</Link>)}
+          <button className="collapse" onClick={() => { const c = !collapsed; setCollapsed(c); try { localStorage.setItem("gogo-nav", c ? "collapsed" : "open"); } catch { /* ignore */ } }} aria-label={collapsed ? "Show navigation" : "Hide navigation"} aria-expanded={!collapsed} title={collapsed ? "Show navigation" : "Hide navigation"}><Icon name="side" size={18} /></button>
         </nav>
         {chat && <Clock />}
         <main id="main" className={chat ? "chat-main" : ""} style={{ overflow: chat ? "hidden" : "auto" }}>{children}</main>
-        <nav className="bottom-tabs glass" aria-label="Sections">{NAV.slice(0, 5).map(([h, l, i]) => <Link key={h} href={h} className={on(h) ? "on" : ""}><Icon name={i} />{l}</Link>)}</nav>
+        <nav className="bottom-tabs glass" aria-label="Sections">{NAV.map(([h, l, i]) => <Link key={h} href={h} className={on(h) ? "on" : ""} aria-current={on(h) ? "page" : undefined}><Icon name={i} />{l}</Link>)}</nav>
       </div>
       {chat && <SessionWindow />}
       {pop === "search" && <SearchPop onClose={() => setPop(null)} />}
-      {(pop === "menu" || pop === "notif") && <AccountMenu onClose={() => setPop(null)} notif={pop === "notif"} />}
+      {pop === "menu" && <AccountMenu onClose={() => setPop(null)} />}
     </div>
   );
 }

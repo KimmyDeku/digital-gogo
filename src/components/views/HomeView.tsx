@@ -19,7 +19,7 @@ const PANELS: Record<string, { name: string; ask: string; empty: string }> = {
   reminders: { name: "Personal reminders", ask: "Set a reminder for me", empty: "No personal reminders set." },
   projects: { name: "Active projects", ask: "Give me a status update on my projects", empty: "No active projects." },
 };
-const PROMPTS = ["Plan my week", "Organise my upcoming trip", "Help me manage my bills", "Find opportunities for my business", "Draft a response to an important email", "Remind me about something"];
+const PROMPTS = ["Plan my day", "Get ready for a trip", "Review my bills", "Draft a follow-up"];
 
 interface Card { key: string; tone: string; ctx: string; src: string; acts: { label: string; primary?: boolean; run: () => void }[] }
 
@@ -86,12 +86,14 @@ export function HomeView() {
     <div className="view">
       {g.integrations?.ai && <div className="banner">Gogo can’t reply yet: the server’s AI provider isn’t configured ({g.integrations.ai}).</div>}
       <header className="hello"><div>
+        <div className="eyebrow"><span className="eyebrow-dot" /> YOUR PERSONAL ASSISTANT</div>
         <h1>{greet}{name ? `, ${name}` : ""}. What shall we take care of today?</h1>
         <div className="date">{fmtDate(now, g.fmt, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}{g.prefs.city ? " · " + g.prefs.city : ""}</div>
       </div></header>
       <div className="frieze" />
       <Composer big placeholder="Ask Gogo to organise, plan, research or take care of something…" initial={seed} onSend={(text, attachments) => { g.send({ convId: null, text, attachments }); router.push("/chat"); }} />
-      <div className="chips" style={{ marginTop: 14 }}>{PROMPTS.map((p) => <button key={p} className="chip" onClick={() => setSeed(p + " ")}>{p}</button>)}</div>
+      <div className="starter-label">A few good places to start</div>
+      <div className="chips starter-chips">{PROMPTS.map((p) => <button key={p} className="chip" onClick={() => setSeed(p + " ")}>{p}<span aria-hidden="true">↗</span></button>)}</div>
 
       <div className="section-h"><h2>Needs your attention</h2></div>
       <div className="grid attn">
