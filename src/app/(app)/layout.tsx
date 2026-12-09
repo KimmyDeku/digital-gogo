@@ -1,12 +1,13 @@
 import { redirect } from "next/navigation";
 import { getUser } from "@/lib/supabase/server";
 import { GogoProvider } from "@/components/app/store";
+import { LOCAL_MODE } from "@/lib/local/mode";
 import { Shell } from "@/components/app/Shell";
 import type { Prefs, Profile } from "@/lib/types";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const { supabase, user } = await getUser();
-  if (!user) redirect("/login");
+  if (!user) redirect(LOCAL_MODE ? "/login?expired=1" : "/login");
   let [{ data: profile }, { data: prefs }] = await Promise.all([
     supabase.from("profiles").select("id,full_name,avatar_url").eq("id", user.id).maybeSingle(),
     supabase.from("user_preferences").select("*").eq("user_id", user.id).maybeSingle(),

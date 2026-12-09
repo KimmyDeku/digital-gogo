@@ -3,9 +3,12 @@ import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
+import { LOCAL_MODE } from "@/lib/local/mode";
+import { localClient, localUserId } from "@/lib/local/server-client";
 
 /** Supabase client acting as the signed-in user. All queries are subject to Row Level Security. */
 export async function supabaseServer(): Promise<SupabaseClient> {
+  if (LOCAL_MODE) return localClient(await localUserId());
   const store = await cookies();
   return createServerClient(env.supabaseUrl(), env.supabaseAnon(), {
     cookies: {

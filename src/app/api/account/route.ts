@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireUser, bad } from "@/lib/server/http";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { disconnect } from "@/lib/integrations/oauth";
+import { LOCAL_MODE, SESSION_COOKIE } from "@/lib/local/mode";
 
 export const runtime = "nodejs";
 
@@ -24,5 +25,7 @@ export async function DELETE(req: Request) {
   const { error } = await admin.auth.admin.deleteUser(uid);
   if (error) return bad(error.message, 500);
   await auth.supabase.auth.signOut();
-  return NextResponse.json({ ok: true });
+  const res = NextResponse.json({ ok: true });
+  if (LOCAL_MODE) res.cookies.delete(SESSION_COOKIE);
+  return res;
 }

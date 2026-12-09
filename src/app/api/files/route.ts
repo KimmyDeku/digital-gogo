@@ -46,5 +46,5 @@ export async function GET(req: Request) {
   if (!f) return bad("File not found", 404);
   const { data, error } = await auth.supabase.storage.from("project-files").createSignedUrl(f.storage_path, 60, { download: f.name });
   if (error || !data) return bad("Couldn't create a download link", 500);
-  return NextResponse.redirect(data.signedUrl);
+  return NextResponse.redirect(new URL(data.signedUrl, req.url));
 }

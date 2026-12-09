@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test:rls": "node tests/rls.test.mjs",
     "test:agent": "tsx --conditions=react-server --tsconfig tsconfig.json tests/agent.test.ts",
-    "test": "npm run test:rls && npm run test:agent"
+    "test": "npm run test:rls && npm run test:agent",
+    "test:local": "node tests/local.test.mjs"
   },
   "engines": {
     "node": ">=20.9"

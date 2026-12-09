@@ -106,11 +106,10 @@ function normalize(e: unknown): ProviderError {
   return new ProviderError(err?.message || "unknown", true, "Gogo lost the connection to the AI service. Send your message again.");
 }
 
-export function getProvider(): ModelProvider {
-  if (env.aiProvider() === "openai") {
-    if (!env.openaiKey() || !env.openaiModel()) throw new ProviderError("config", false, "The AI provider isn't configured: set OPENAI_API_KEY and OPENAI_MODEL.");
-    return new OpenAICompatProvider();
-  }
-  if (!env.anthropicKey()) throw new ProviderError("config", false, "The AI provider isn't configured: set ANTHROPIC_API_KEY on the server.");
-  return new AnthropicProvider();
+/** True when no model key is set: Gogo then runs the scripted PreviewProvider. */
+export const previewMode = () => (env.aiProvider() === "openai" ? !env.openaiKey() || !env.openaiModel() : !env.anthropicKey());
+
+export async function getProvider(): Promise<ModelProvider> {
+  if (previewMode()) { const { PreviewProvider } = await import("./preview"); return new PreviewProvider(); }
+  return env.aiProvider() === "openai" ? new OpenAICompatProvider() : new AnthropicProvider();
 }
