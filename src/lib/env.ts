@@ -16,7 +16,6 @@ export const env = {
   openaiBase: () => (get("OPENAI_BASE_URL") || "https://api.openai.com/v1").replace(/\/$/, ""),
   openaiModel: () => get("OPENAI_MODEL"),
   browserProvider: () => get("BROWSER_PROVIDER").toLowerCase(),
-  browserProvider: () => get("BROWSER_PROVIDER").toLowerCase(),
   tokenKey: () => get("TOKEN_ENCRYPTION_KEY"),
   cronSecret: () => get("CRON_SECRET"),
   googleId: () => get("GOOGLE_CLIENT_ID"),
