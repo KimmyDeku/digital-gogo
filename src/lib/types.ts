@@ -10,6 +10,8 @@ export interface Prefs {
   timezone: string; currency: string; date_format: "day-first" | "month-first"; theme: "light" | "dark" | "system";
   notify_in_app: boolean; notify_email: boolean; notify_reminders: boolean; notify_approvals: boolean; notify_scheduled: boolean;
   panels: string[]; panel_options: Record<string, { count?: number }>; onboarded: boolean;
+  /** Monthly browser-agent spend cap in USD (server-enforced). Absent on older rows: treat as 150. */
+  browser_monthly_cap_usd?: number;
 }
 export interface Memory { id: string; user_id: string; text: string; source: "confirmed" | "inferred"; created_at: string }
 export interface Decision { id: string; text: string; at: string }

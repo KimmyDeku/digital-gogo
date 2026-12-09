@@ -12,8 +12,9 @@
     "test:rls": "node tests/rls.test.mjs",
     "test:agent": "tsx --conditions=react-server --tsconfig tsconfig.json tests/agent.test.ts",
     "test:browser": "tsx --conditions=react-server --tsconfig tsconfig.json tests/browser.test.ts",
+    "test:browser-tools": "tsx --conditions=react-server --tsconfig tsconfig.json tests/browser-tools.test.ts",
     "test:local": "node tests/local.test.mjs",
-    "test": "npm run test:rls && npm run test:agent && npm run test:browser"
+    "test": "npm run test:rls && npm run test:agent && npm run test:browser && npm run test:browser-tools"
   },
   "engines": {
     "node": ">=20.9"

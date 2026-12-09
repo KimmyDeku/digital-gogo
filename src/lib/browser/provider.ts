@@ -24,6 +24,8 @@ export interface BrowserProvider {
   name: string;
   createSession(a: { signal: AbortSignal }): Promise<SessionInfo>;
   navigate(id: string, url: string, a: { signal: AbortSignal }): Promise<PageState>;
+  /** Optional: the real accessible label of the element `target` resolves to, so safety checks see what a click would really do. */
+  describeTarget?(id: string, target: string, a: { signal: AbortSignal }): Promise<string>;
   click(id: string, target: string, a: { signal: AbortSignal }): Promise<PageState>;
   /** `sensitive` text (passwords, codes) must never be logged or echoed back by the provider. */
   type(id: string, target: string, text: string, a: { sensitive?: boolean; signal: AbortSignal }): Promise<PageState>;

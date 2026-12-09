@@ -35,6 +35,9 @@ export class MockBrowserProvider implements BrowserProvider {
     this.calls.push(`navigate ${safe}`);
     return this.page(s);
   }
+  /** Test helper: map a target to the label a real page would show (e.g. "#go" -> "Pay now"). */
+  labels: Record<string, string> = {};
+  async describeTarget(_id: string, target: string): Promise<string> { return this.labels[target] ?? target; }
   async click(id: string, target: string): Promise<PageState> { const s = this.get(id); this.calls.push(`click ${target}`); return this.page(s); }
   async type(id: string, target: string, _text: string, a: { sensitive?: boolean }): Promise<PageState> {
     const s = this.get(id); this.calls.push(`type ${target}${a.sensitive ? " [sensitive]" : ""}`); return this.page(s);

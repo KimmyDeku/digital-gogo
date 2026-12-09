@@ -12,6 +12,7 @@ import { convert } from "@/lib/server/fx";
 import { searchAvailable, webSearch } from "@/lib/server/search";
 import { listEvents, searchEmail } from "@/lib/integrations/adapters";
 import type { ToolDef } from "./provider";
+import { BROWSER_TOOLS } from "./browser-tools";
 
 export type AgentEvent =
   | { t: "conv"; id: string; title: string }
@@ -31,7 +32,7 @@ export interface ToolCtx {
   step(label: string): StepHandle; emit(e: AgentEvent): void;
   refs: Ref[]; sessions: BrowserSession[]; sources: { title: string; url: string }[];
 }
-interface Tool<S extends z.ZodType> {
+export interface Tool<S extends z.ZodType> {
   name: string; description: string; input: S;
   available?(ctx: ToolCtx): boolean;
   execute(i: z.infer<S>, ctx: ToolCtx): Promise<unknown>;
@@ -276,6 +277,7 @@ export const TOOLS = [
       return r.map((e) => ({ ...e, start_local: fmtFull(e.start, fmt(ctx.prefs)), end_local: fmtFull(e.end, fmt(ctx.prefs)) }));
     },
   }),
+  ...BROWSER_TOOLS, // live browser: only offered when BROWSER_PROVIDER is set
 ];
 
 async function ownProject(ctx: ToolCtx, id?: string) {
