@@ -5,11 +5,14 @@ import { runTool, toolDefs, type ToolCtx } from "@/lib/agent/tools";
 import { deps } from "@/lib/agent/browser-tools";
 import { getBrowserProvider } from "@/lib/browser";
 import type { MockBrowserProvider } from "@/lib/browser/mock";
+import { decide } from "@/lib/server/approvals";
 
 const ok = (c: boolean, m: string) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) process.exitCode = 1; };
 
 // ---------- tiny in-memory stand-in for the Supabase client ----------
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+// Column defaults the real schema would fill in.
+const DEFAULTS: Record<string, Row> = { approvals: { state: "awaiting", result: null }, browser_sessions: { control: "agent", pending_action: null, pending_approval_id: null } };
 class Fake {
   t: Record<string, Row[]> = {};
   rows(t: string) { return (this.t[t] ??= []); }
@@ -33,7 +36,7 @@ class Q {
     const all = this.db.rows(this.table);
     let data: unknown = null;
     if (this.op === "insert") {
-      const row = { id: crypto.randomUUID(), created_at: new Date().toISOString(), ...this.payload };
+      const row = { id: crypto.randomUUID(), created_at: new Date().toISOString(), ...DEFAULTS[this.table], ...this.payload };
       all.push(row); data = this.sel ? (this.one ? row : [row]) : null;
     } else {
       let rows = all.filter((r) => this.fs.every((f) => f(r)));
@@ -147,5 +150,62 @@ async function main() {
   ok((await run("browser_open_session", { goal: "third one" }, ctxFor("u3"))).isError, "a user can't have more than 2 sessions open");
   deps.admin = () => null;
   ok((await run("browser_open_session", { goal: "no ledger" }, ctxFor("u5"))).isError && db.rows("browser_sessions").every((r) => r.user_id !== "u5"), "open is refused when spend can't be recorded");
+  deps.admin = () => db as never;
+
+  // ---------- approval resume flow ----------
+  const c9 = ctxFor("u9");
+  const id9 = (await run("browser_open_session", { goal: "Apply for the bursary", url: "https://school.example.com/apply" }, c9)).json.session_id as string;
+  const s9 = () => db.rows("browser_sessions").find((r) => r.id === id9)!;
+  const psid = () => s9().provider_session_id as string;
+  const clicks = () => mock.calls.filter((c) => c === "click #send").length;
+  const hold = async () => { const h = await run("browser_click", { session_id: id9, target: "#send" }, c9); return db.rows("approvals").find((r) => r.id === h.json.approval_id)!; };
+  mock.labels["#send"] = "Submit application";
+
+  let ap9 = await hold();
+  ok(s9().pending_action?.target === "#send" && s9().pending_action?.label === "Submit application" && s9().pending_action?.url === "https://school.example.com/apply", "the held click is saved with its page and label");
+  let r = await decide(db as never, "u9", { ...ap9 } as never, "approve", new Set());
+  ok(r.result === "submitted" && clicks() === 1, "approving performs the held click exactly once");
+  ok(s9().status === "running" && s9().pending_action === null && s9().pending_approval_id === null, "…the session goes back to the agent");
+  ok(ap9.state === "approved" && ap9.result === "submitted", "…recorded as submitted (not confirmed: the site hasn't confirmed anything)");
+  ok(db.rows("browser_steps").some((x) => x.session_id === id9 && x.action === "click" && x.detail === "Approved by you"), "…the click is in the task history");
+  ok(db.rows("messages").some((m) => m.user_id === "u9" && /^Done: I clicked “Submit application”/.test(m.content)), "…and a note is posted to the chat");
+  ok(!db.rows("tasks").some((t) => t.user_id === "u9"), "…no 'do it yourself' task is created");
+
+  ap9 = await hold();
+  const both = await Promise.all([decide(db as never, "u9", { ...ap9 } as never, "approve", new Set()), decide(db as never, "u9", { ...ap9 } as never, "approve", new Set())]);
+  ok(clicks() === 2 && both.filter((x) => x.message === "This was already decided.").length === 1, "two approvals at once still click only once");
+
+  ap9 = await hold();
+  r = await decide(db as never, "u9", { ...ap9 } as never, "reject", new Set());
+  ok(r.state === "rejected" && clicks() === 2 && ap9.state === "rejected", "rejecting doesn't click");
+  ok(s9().status === "running" && s9().pending_action === null, "…and gives the session back to the agent");
+
+  ap9 = await hold();
+  await mock.navigate(psid(), "https://school.example.com/other");
+  r = await decide(db as never, "u9", { ...ap9 } as never, "approve", new Set());
+  ok(r.result === "failed" && /page changed/.test(r.message) && clicks() === 2, "if the page changed since the user was asked, nothing is clicked");
+  ok(ap9.result === "failed" && s9().status === "running", "…the approval is marked failed and the session released");
+  await mock.navigate(psid(), "https://school.example.com/apply");
+  await run("browser_navigate", { session_id: id9, url: "https://school.example.com/apply" }, c9);
+
+  ap9 = await hold();
+  mock.labels["#send"] = "Delete my account";
+  r = await decide(db as never, "u9", { ...ap9 } as never, "approve", new Set());
+  ok(r.result === "failed" && /button changed/.test(r.message) && clicks() === 2, "if the button changed since the user was asked, nothing is clicked");
+  mock.labels["#send"] = "Submit application";
+
+  ap9 = await hold();
+  const realClick = mock.click.bind(mock);
+  mock.click = async () => { throw new Error("connection reset"); };
+  r = await decide(db as never, "u9", { ...ap9 } as never, "approve", new Set());
+  mock.click = realClick;
+  ok(r.result === "failed" && /couldn't confirm/.test(r.message), "a click that errors is reported as unconfirmed");
+  ok(s9().status === "awaiting_user" && s9().control === "user", "…and the user is asked to check the page (no automatic retry)");
+
+  Object.assign(s9(), { status: "running", control: "agent", handover_reason: null });
+  ap9 = await hold();
+  const { sessionForApproval } = await import("@/lib/browser/resume");
+  ok(await sessionForApproval(db as never, "u9", ap9.id) !== null, "the owner's held click is found for resuming");
+  ok(await sessionForApproval(db as never, "u1", ap9.id) === null, "…but never another user's");
 }
 main().catch((e) => { console.error(e); process.exitCode = 1; });

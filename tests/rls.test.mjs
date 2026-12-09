@@ -15,7 +15,7 @@ create function storage.foldername(name text) returns text[] language sql as $$ 
 alter table storage.objects enable row level security;
 create publication supabase_realtime;
 `);
-for (const file of ["0001_init.sql", "0002_browser_agent.sql"]) {
+for (const file of ["0001_init.sql", "0002_browser_agent.sql", "0003_browser_pending_action.sql"]) {
   const sql = readFileSync(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8").replace(/create extension[^;]+;/, "");
   await db.exec(sql);
 }

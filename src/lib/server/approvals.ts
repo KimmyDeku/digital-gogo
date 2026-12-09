@@ -3,11 +3,16 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Approval } from "@/lib/types";
 import { sendEmail } from "@/lib/integrations/adapters";
 import { logActivity } from "./log";
+import { decideBrowser, sessionForApproval } from "@/lib/browser/resume";
 
 const cat = (t: string) => ({ email: "Communication", message: "Communication", booking: "Travel", purchase: "Shopping", payment: "Finance", publish: "Business" }[t] || "General");
 
 /** Carries out the user's decision. External actions are reported as confirmed only after verification. */
 export async function decide(db: SupabaseClient, userId: string, a: Approval, decision: "approve" | "reject", connected: Set<string>) {
+  // A click the browser agent held for approval: carry it out (or drop it) on the live session.
+  const parked = await sessionForApproval(db, userId, a.id);
+  if (parked) return decideBrowser(db, userId, a, decision, parked);
+
   const now = new Date().toISOString();
   if (decision === "reject") {
     await db.from("approvals").update({ state: "rejected", decided_at: now }).eq("id", a.id).eq("user_id", userId);

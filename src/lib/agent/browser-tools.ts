@@ -11,6 +11,7 @@ import {
   assertSafeUrl, BrowserError, browserAvailable, consequentialAction, getBrowserProvider, HANDOVER_FOR_SECRET, monthStart, secretField,
   type Blocker, type PageState,
 } from "@/lib/browser";
+import { hostOf, recordStep, redact, type PendingClick, type SessionRow as Row } from "@/lib/browser/store";
 import type { Tool, ToolCtx } from "./tools"; // type-only: no runtime cycle with tools.ts
 
 /** Overridable in tests. The service-role client is the only thing allowed to write spend_ledger. */
@@ -20,18 +21,10 @@ const DEFAULT_CAP_USD = 150;
 const MAX_OPEN_SESSIONS = 2;
 const OPEN_STATES = ["starting", "running", "paused", "awaiting_approval", "awaiting_user"];
 
-interface Row {
-  id: string; status: string; control: string; provider: string | null; provider_session_id: string | null;
-  goal: string; workflow: string; current_url: string | null; live_view_url: string | null;
-}
-
 async function must<T>(p: PromiseLike<{ data: T | null; error: { message: string } | null }>): Promise<T> {
   const { data, error } = await p; if (error) throw new Error(error.message); return data as T;
 }
 const sig = () => AbortSignal.timeout(25_000);
-const hostOf = (u: string) => { try { return new URL(u).hostname; } catch { return "the site"; } };
-/** Origin + path only: query strings and fragments can carry tokens, so they are never stored in the history. */
-const redact = (u: string) => { try { const x = new URL(u); return x.origin + x.pathname; } catch { return ""; } };
 /** Provider failures become messages the model can relay, never raw vendor errors. */
 async function guarded<T>(fn: () => Promise<T>): Promise<T> {
   try { return await fn(); } catch (e) { if (e instanceof BrowserError) throw new Error(e.userMessage); throw e; }
@@ -50,13 +43,7 @@ async function load(ctx: ToolCtx, id: string, mustBeActive = true): Promise<Row>
   return row;
 }
 
-async function record(ctx: ToolCtx, s: Row, a: { action: string; target?: string; detail?: string; status?: "completed" | "blocked" | "failed" }) {
-  const last = await must(ctx.db.from("browser_steps").select("position").eq("session_id", s.id).order("position", { ascending: false }).limit(1)) as { position: number }[];
-  await must(ctx.db.from("browser_steps").insert({
-    user_id: ctx.userId, session_id: s.id, position: (last[0]?.position ?? 0) + 1, action: a.action,
-    target: a.target ? trunc(a.target, 300) : null, detail: a.detail ? trunc(a.detail, 500) : null, status: a.status || "completed",
-  }));
-}
+const record = (ctx: ToolCtx, s: Row, a: Parameters<typeof recordStep>[3]) => recordStep(ctx.db, ctx.userId, s.id, a);
 
 /** Hand the browser to the user (CAPTCHA, 2FA, login, or a secret the agent must not type). */
 async function handover(ctx: ToolCtx, s: Row, reason: Blocker, why: string) {
@@ -161,13 +148,15 @@ export const BROWSER_TOOLS: Tool<z.ZodType>[] = [
           details: [{ label: "Site", value: site }, { label: "Action", value: trunc(label, 200) }, { label: "Goal", value: trunc(s.goal, 200) }],
           consequence: "This may submit, send, pay for, book or delete something, and might not be reversible.", currency: ctx.prefs.currency,
         }).select("id").single()) as { id: string };
-        await must(ctx.db.from("browser_sessions").update({ status: "awaiting_approval", pending_approval_id: a.id }).eq("id", s.id).eq("user_id", ctx.userId));
+        // Save exactly what was held, so approving it clicks this and nothing else (after re-checking the page).
+        const pending: PendingClick = { kind: "click", target: i.target, label, url: s.current_url || "" };
+        await must(ctx.db.from("browser_sessions").update({ status: "awaiting_approval", pending_approval_id: a.id, pending_action: pending }).eq("id", s.id).eq("user_id", ctx.userId));
         await record(ctx, s, { action: "approval", target: label, detail: `Held for approval (“${verb}”)`, status: "blocked" });
         const r = { kind: "approval" as const, id: a.id, label: title }; ctx.refs.push(r); ctx.emit({ t: "ref", ref: r });
         await logActivity(ctx.db, ctx.userId, { kind: "approval", title, status: "awaiting_approval", category: "General", conversation_id: ctx.conv.id, approval_id: a.id, outcome: "Held — waiting for you" });
         await notify(ctx.db, ctx.userId, "approvals", { title: "Waiting for your approval: " + trunc(title, 60), link: `/chat/${ctx.conv.id}` }, ctx.email);
         ctx.step("Holding this click for your approval").done("waiting", "Nothing was clicked", "Waiting for your approval");
-        return { held: true, clicked: false, approval_id: a.id, note: "NOT clicked. This needs the user's approval first. Tell them in one short line and stop; do not retry or find another way to do it." };
+        return { held: true, clicked: false, approval_id: a.id, note: "NOT clicked. This needs the user's approval first. If they approve, it will be clicked for them and a note will appear in the chat. Tell them in one short line and stop; do not retry or find another way to do it." };
       }
       const st = ctx.step(`Clicking “${trunc(label, 40)}”`);
       try {
