@@ -10,20 +10,37 @@ import { fmtDate, partsIn, rel } from "@/lib/dates";
 
 const NAV: [string, string, string][] = [["/home", "Home", "home"], ["/chat", "Chat", "chat"], ["/projects", "Projects", "proj"], ["/tasks", "Tasks", "tasks"], ["/activity", "Activity", "act"], ["/settings", "Settings", "set"]];
 
-function useNow(ms = 15000) { const [t, setT] = useState(() => Date.now()); useEffect(() => { const i = setInterval(() => setT(Date.now()), ms); return () => clearInterval(i); }, [ms]); return t; }
+/** Current time, refreshed exactly when the minute changes (and when the tab becomes visible again). */
+function useNow() {
+  const [t, setT] = useState(() => Date.now());
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => { setT(Date.now()); timer = setTimeout(tick, 60_000 - (Date.now() % 60_000) + 50); };
+    tick();
+    const vis = () => { if (document.visibilityState === "visible") setT(Date.now()); };
+    document.addEventListener("visibilitychange", vis);
+    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", vis); };
+  }, []);
+  return t;
+}
+/** Wallpaper for the time of day: morning light, afternoon sunset, evening and night dark. */
+export function skyFor(hour: number, dark: boolean) { return dark ? "night" : hour >= 5 && hour < 12 ? "day" : hour >= 12 && hour < 18 ? "dusk" : "night"; }
 
 function Sky() {
-  const g = useGogo(); const now = useNow(60000);
-  const [dark, setDark] = useState(false);
+  const g = useGogo(); const now = useNow();
+  const [dark, setDark] = useState(false); const [mounted, setMounted] = useState(false); useEffect(() => setMounted(true), []);
   useEffect(() => { const m = matchMedia("(prefers-color-scheme: dark)"); const f = () => setDark(m.matches); f(); m.addEventListener("change", f); return () => m.removeEventListener("change", f); }, []);
   const h = partsIn(g.prefs.timezone, now).h;
-  const kind = g.prefs.theme === "dark" || (g.prefs.theme === "system" && dark) ? "night" : h >= 5 && h < 8 ? "dawn" : h >= 8 && h < 17 ? "day" : "dusk";
+  const kind = mounted ? skyFor(h, g.prefs.theme === "dark" || (g.prefs.theme === "system" && dark)) : "day";
   const clouds = [[-10, 8, 60, 26, 0], [45, 2, 55, 22, -20], [70, 30, 50, 30, -40], [5, 55, 65, 30, -10], [50, 70, 70, 35, -55], [25, 35, 40, 18, -30]];
   return <div id="sky" data-sky={kind} aria-hidden="true">{clouds.map(([x, y, w, hh, d], i) => <div key={i} className="cl" style={{ left: `${x}vw`, top: `${y}vh`, width: `${w}vw`, height: `${hh}vh`, animationDelay: `${d}s` }} />)}</div>;
 }
 
 function Clock() {
   const g = useGogo(); const now = useNow();
+  // Always show this device's clock: render only in the browser, never from the server's time.
+  const [mounted, setMounted] = useState(false); useEffect(() => setMounted(true), []);
+  if (!mounted) return <div className="clock" aria-hidden="true" />;
   const md = g.prefs.date_format === "month-first" ? fmtDate(now, g.fmt, { month: "short", day: "numeric" }) : fmtDate(now, g.fmt, { day: "numeric", month: "short" });
   return <div className="clock" aria-hidden="true">{fmtDate(now, g.fmt, { weekday: "short" })}<br />{md}<br />{fmtDate(now, g.fmt, { hour: "numeric", minute: "2-digit", hour12: true }).toUpperCase()}</div>;
 }

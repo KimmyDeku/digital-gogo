@@ -1,7 +1,7 @@
 import "server-only";
 import { env } from "@/lib/env";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { decrypt, encrypt, randomToken } from "@/lib/server/crypto";
+import { decrypt, encrypt, encryptionReady, randomToken } from "@/lib/server/crypto";
 import { SERVICES } from "@/lib/services";
 
 export type Provider = "google" | "microsoft";
@@ -24,7 +24,7 @@ function cfg(p: Provider): ProviderConfig {
 export function providerProblem(p: Provider): string | null {
   const c = cfg(p);
   if (!c.clientId || !c.clientSecret) return `${p === "google" ? "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET" : "MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET"} are not set on the server.`;
-  if (env.tokenKey().length < 32) return "TOKEN_ENCRYPTION_KEY is not set (32+ characters).";
+  if (!encryptionReady()) return "TOKEN_ENCRYPTION_KEY is not set (32+ characters).";
   if (!supabaseAdmin()) return "SUPABASE_SERVICE_ROLE_KEY is not set.";
   return null;
 }

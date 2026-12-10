@@ -71,3 +71,28 @@ export async function listEvents(userId: string, via: "google_calendar" | "outlo
   const j = await call(`${GRAPH}/calendarView?startDateTime=${encodeURIComponent(fromIso)}&endDateTime=${encodeURIComponent(toIso)}&$top=50&$orderby=start/dateTime&$select=subject,start,end,location`, token, { headers: { Prefer: 'outlook.timezone="UTC"' } }) as { value: { subject: string; start: { dateTime: string }; end: { dateTime: string }; location?: { displayName: string } }[] };
   return j.value.map((e) => ({ title: e.subject, start: e.start.dateTime + "Z", end: e.end.dateTime + "Z", location: e.location?.displayName || "" }));
 }
+
+// ---------- Google Drive (read only) ----------
+const DRIVE = "https://www.googleapis.com/drive/v3/files";
+export async function searchDrive(userId: string, query: string, max = 10) {
+  const token = await accessToken(userId, "google");
+  const qq = query.replace(/['\\]/g, " ").trim();
+  const q = (qq ? `(name contains '${qq}' or fullText contains '${qq}') and ` : "") + "trashed = false";
+  const j = await call(`${DRIVE}?pageSize=${max}&orderBy=${qq ? "relevance" : "modifiedTime desc"}&fields=files(id,name,mimeType,modifiedTime,webViewLink,owners(displayName))&q=${encodeURIComponent(q)}`.replace("orderBy=relevance&", ""), token) as { files: { id: string; name: string; mimeType: string; modifiedTime: string; webViewLink: string }[] };
+  return j.files.map((f) => ({ id: f.id, name: f.name, type: f.mimeType.replace("application/vnd.google-apps.", "google "), modified: f.modifiedTime, link: f.webViewLink }));
+}
+export async function readDriveFile(userId: string, id: string) {
+  const token = await accessToken(userId, "google");
+  const meta = await call(`${DRIVE}/${encodeURIComponent(id)}?fields=id,name,mimeType,size,webViewLink`, token) as { name: string; mimeType: string; size?: string; webViewLink: string };
+  const exportAs: Record<string, string> = { "application/vnd.google-apps.document": "text/plain", "application/vnd.google-apps.spreadsheet": "text/csv", "application/vnd.google-apps.presentation": "text/plain" };
+  let url: string;
+  if (exportAs[meta.mimeType]) url = `${DRIVE}/${encodeURIComponent(id)}/export?mimeType=${encodeURIComponent(exportAs[meta.mimeType])}`;
+  else if (/^text\/|json|csv|xml|pdf/.test(meta.mimeType)) { if (Number(meta.size || 0) > 20 * 1024 * 1024) return { name: meta.name, link: meta.webViewLink, text: null, note: "File is too large to read." }; url = `${DRIVE}/${encodeURIComponent(id)}?alt=media`; }
+  else return { name: meta.name, link: meta.webViewLink, text: null, note: `Gogo can't read ${meta.mimeType} files.` };
+  const r = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000) });
+  if (!r.ok) throw new Error(`Google Drive returned ${r.status}`);
+  let text: string | null;
+  if (meta.mimeType === "application/pdf") { const { extractText } = await import("@/lib/server/files"); text = await extractText(await r.arrayBuffer(), "application/pdf", meta.name); }
+  else text = await r.text();
+  return { name: meta.name, link: meta.webViewLink, text: text ? text.slice(0, 20_000) : null, note: text && text.length > 20_000 ? "Only the first 20,000 characters are shown." : "" };
+}

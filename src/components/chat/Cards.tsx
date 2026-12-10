@@ -5,8 +5,8 @@ import { useGogo } from "@/components/app/store";
 import { Icon } from "@/components/ui/icons";
 import { Check, Pill } from "@/components/ui/bits";
 import { useConfirm } from "@/components/ui/Modal";
-import { AutomationModal, ConnectModal, TaskModal } from "@/components/app/modals";
-import { SERVICES } from "@/lib/services";
+import { AutomationModal, ConnectModal, GoogleG, TaskModal } from "@/components/app/modals";
+import { GOOGLE_PERMS, SERVICES } from "@/lib/services";
 import { fmtFull, recurrenceText, remindText, rel, scheduleText, nextRun } from "@/lib/dates";
 import type { BrowserSession, Ref, RunStep } from "@/lib/types";
 
@@ -90,12 +90,12 @@ export function RefCard({ r, convId, active, onContinueWithout }: { r: Ref; conv
       </div>);
   }
   if (r.kind === "connect") {
-    const s = SERVICES[r.id]; if (!s) return null;
+    const s = SERVICES[r.id]; if (!s) return null; const google = s.provider === "google";
     const conn = g.connected_services.some((c) => c.service === r.id && c.status === "connected");
     return (
-      <div className="rc connect-card"><div className="rc-h"><span className="svc-ico">{s.icon}</span><div className="grow"><div className="kind">Gogo needs access</div><h4>Connect {s.name}</h4></div>{conn ? <Pill s="confirmed">Connected</Pill> : <span className="pill">Not connected</span>}</div>
-        <div className="rc-b">{r.label && <div>{r.label}</div>}<div className="small muted">If connected, Gogo could:</div><ul className="perm">{s.perms.map((p) => <li key={p}><Icon name="check" size={14} />{p}</li>)}</ul></div>
-        {active && !conn && <div className="rc-f"><button className="btn sm primary" onClick={() => g.openModal(<ConnectModal service={r.id} returnTo={convId ? `/chat/${convId}` : "/chat"} onContinueWithout={() => onContinueWithout(r.id)} />)}>Connect {s.name}</button><button className="btn sm" onClick={() => onContinueWithout(r.id)}>Continue without connecting</button></div>}
+      <div className="rc connect-card"><div className="rc-h"><span className="svc-ico">{google ? <GoogleG /> : s.icon}</span><div className="grow"><div className="kind">Gogo needs access</div><h4>{google ? "Connect your Google account" : `Connect ${s.name}`}</h4></div>{conn ? <Pill s="confirmed">Connected</Pill> : <span className="pill">Not connected</span>}</div>
+        <div className="rc-b">{r.label && <div>{r.label}</div>}<div className="small muted">{google ? "One Google sign-in gives Gogo access to your Gmail, Calendar and Drive:" : "If connected, Gogo could:"}</div><ul className="perm">{(google ? GOOGLE_PERMS.slice(1) : s.perms).map((p) => <li key={p}><Icon name="check" size={14} />{p}</li>)}</ul></div>
+        {active && !conn && <div className="rc-f"><button className={`btn sm ${google ? "google-btn" : "primary"}`} onClick={() => g.openModal(<ConnectModal service={r.id} returnTo={convId ? `/chat/${convId}` : "/chat"} onContinueWithout={() => onContinueWithout(r.id)} />)}>{google ? <><GoogleG size={16} /> Continue with Google</> : `Connect ${s.name}`}</button><button className="btn sm" onClick={() => onContinueWithout(r.id)}>Continue without connecting</button></div>}
         {active && conn && <div className="rc-f"><button className="btn sm primary" onClick={() => onContinueWithout("__connected__" + r.id)}>Carry on with {s.name}</button></div>}
       </div>);
   }

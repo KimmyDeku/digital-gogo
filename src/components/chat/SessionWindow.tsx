@@ -130,7 +130,7 @@ function Window({ s, animate }: { s: BrowserSession; animate: boolean }) {
 
 
 // ---------- live browser window (interactive) ----------
-interface LiveView { vw?: number; vh?: number; status?: string; waiting?: string; action?: string; url?: string; title?: string; log?: { id: number; label: string; status: string }[]; alive?: boolean; ended?: boolean; shotAt?: number; shot?: string | null }
+interface LiveView { vw?: number; vh?: number; zoom?: number; status?: string; waiting?: string; action?: string; url?: string; title?: string; log?: { id: number; label: string; status: string }[]; alive?: boolean; ended?: boolean; shotAt?: number; shot?: string | null }
 const shots = new Map<string, string>(); // last screenshot per session, kept while the page is open
 const SPECIAL = new Set(["Enter", "Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
 
@@ -140,6 +140,11 @@ function LiveWindow({ s }: { s: BrowserSession }) {
   const [shot, setShot] = useState<string | null>(shots.get(s.sid) ?? null);
   const [addr, setAddr] = useState(""); const [editing, setEditing] = useState(false);
   const [focused, setFocused] = useState(false); const [err, setErr] = useState("");
+  const [large, setLarge] = useState(false);
+  const zoom = view?.zoom ?? 1;
+  const ZOOMS = [0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+  const zoomBy = (d: number) => { const i = ZOOMS.findIndex((z) => z >= zoom - 0.001); const next = ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, (i < 0 ? 4 : i) + d))]; send({ type: "zoom", level: next }); };
+  useEffect(() => { if (!large) return; const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !viewRef.current?.contains(document.activeElement)) setLarge(false); }; addEventListener("keydown", k); return () => removeEventListener("keydown", k); }, [large]);
   const since = useRef(0); const fastUntil = useRef(0); const buf = useRef(""); const bufT = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wheel = useRef(0); const wheelT = useRef<ReturnType<typeof setTimeout> | null>(null);
   const queue = useRef(Promise.resolve()); const imgRef = useRef<HTMLImageElement>(null); const viewRef = useRef<HTMLDivElement>(null);
@@ -179,13 +184,18 @@ function LiveWindow({ s }: { s: BrowserSession }) {
   const onClick = (e: React.MouseEvent<HTMLImageElement>) => {
     const img = imgRef.current; if (!img || view?.ended) return;
     const r = img.getBoundingClientRect(); const vw = view?.vw || 1024, vh = view?.vh || 660;
-    const scale = Math.max(r.width / vw, r.height / vh);
-    flush(); send({ type: "click", x: Math.round((e.clientX - r.left) / scale), y: Math.round((e.clientY - r.top) / scale) });
+    // Normal size crops to fill (cover, top-left); enlarged shows the whole page centred (contain).
+    const scale = large ? Math.min(r.width / vw, r.height / vh) : Math.max(r.width / vw, r.height / vh);
+    const ox = large ? (r.width - vw * scale) / 2 : 0;
+    const x = (e.clientX - r.left - ox) / scale, y = (e.clientY - r.top) / scale;
+    if (x < 0 || x > vw || y < 0 || y > vh) return;
+    flush(); send({ type: "click", x: Math.round(x), y: Math.round(y) });
     viewRef.current?.focus();
   };
   const onKey = (e: React.KeyboardEvent) => {
     if (view?.ended) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); flush(); send({ type: "key", key: "SelectAll" }); return; }
+    if ((e.ctrlKey || e.metaKey) && (e.key === "=" || e.key === "+" || e.key === "-" || e.key === "0")) { e.preventDefault(); if (e.key === "0") send({ type: "zoom", level: 1 }); else zoomBy(e.key === "-" ? -1 : 1); return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return; // Ctrl+V arrives as a paste event
     if (e.key.length === 1) { e.preventDefault(); buf.current += e.key; if (bufT.current) clearTimeout(bufT.current); bufT.current = setTimeout(flush, 140); }
     else if (SPECIAL.has(e.key)) { e.preventDefault(); flush(); send({ type: "key", key: e.key }); }
@@ -198,8 +208,9 @@ function LiveWindow({ s }: { s: BrowserSession }) {
 
   const url = view?.url && view.url !== "about:blank" ? view.url : s.url;
   const working = view?.status === "working"; const ended = view?.ended;
-  return (
-    <div className={`sess live-sess ${v.plan ? "plan-open" : ""} ${view?.waiting && !ended ? "your-turn" : ""}`} role="region" aria-label={`Browser session ${s.sid}`}>
+  return (<>
+    {large && <div className="sess-backdrop" onClick={() => setLarge(false)} aria-hidden="true" />}
+    <div className={`sess live-sess ${large ? "sess-large" : ""} ${v.plan ? "plan-open" : ""} ${view?.waiting && !ended ? "your-turn" : ""}`} role="region" aria-label={`Browser session ${s.sid}`}>
       <div className="sess-chrome">
         <button className="addr-btn" type="button" aria-label="Back" title="Back" disabled={ended} onClick={() => send({ type: "back" })}><Icon name="chev" size={14} className="flip" /></button>
         <form className="sess-addr" onSubmit={(e) => { e.preventDefault(); if (addr.trim()) send({ type: "goto", url: addr.trim() }); setEditing(false); (document.activeElement as HTMLElement)?.blur(); }}>
@@ -208,8 +219,14 @@ function LiveWindow({ s }: { s: BrowserSession }) {
             onFocus={() => { justFocused.current = true; setAddr(url || ""); setEditing(true); }} onMouseUp={(e) => { if (justFocused.current) { e.preventDefault(); justFocused.current = false; } }}
             onBlur={() => setEditing(false)} onChange={(e) => { justFocused.current = false; setAddr(e.target.value); }} />
         </form>
+        <div className="zoom-ctl" role="group" aria-label="Page zoom">
+          <button type="button" className="addr-btn" onClick={() => zoomBy(-1)} disabled={ended || zoom <= 0.5} aria-label="Zoom out" title="Zoom out (Ctrl −)">−</button>
+          <button type="button" className="zoom-val" onClick={() => send({ type: "zoom", level: 1 })} disabled={ended} title="Reset zoom">{Math.round(zoom * 100)}%</button>
+          <button type="button" className="addr-btn" onClick={() => zoomBy(1)} disabled={ended || zoom >= 2} aria-label="Zoom in" title="Zoom in (Ctrl +)">+</button>
+        </div>
         <span className="sess-id">{s.sid}</span>
         <span className={`sess-tag ${ended ? "" : "live"}`} title="Gogo is driving a real browser">{ended ? "Ended" : "Live"}</span>
+        <button type="button" className="addr-btn" onClick={() => setLarge(!large)} aria-label={large ? "Make the window smaller" : "Enlarge the window"} title={large ? "Smaller (Esc)" : "Enlarge"}><Icon name={large ? "min" : "max"} size={15} /></button>
       </div>
       <div className={`sess-view live-view ${focused ? "focused" : ""}`} ref={viewRef} tabIndex={ended ? -1 : 0} onKeyDown={onKey} onWheel={onWheel}
         onPaste={(e) => { const t = e.clipboardData.getData("text"); if (t) { e.preventDefault(); flush(); send({ type: "type", text: t.slice(0, 500) }); } }}
@@ -234,5 +251,5 @@ function LiveWindow({ s }: { s: BrowserSession }) {
         <button className="sctl round-c" type="button" aria-label="Close session window" onClick={() => g.setSess(null)}><Icon name="x" /></button>
       </div>
     </div>
-  );
+  </>);
 }

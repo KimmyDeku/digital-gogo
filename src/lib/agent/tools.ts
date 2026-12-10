@@ -10,7 +10,7 @@ import { fmtFull, nextRun, parseLocal, trunc } from "@/lib/dates";
 import { logActivity, notify } from "@/lib/server/log";
 import { convert } from "@/lib/server/fx";
 import { searchAvailable, webSearch } from "@/lib/server/search";
-import { listEvents, searchEmail } from "@/lib/integrations/adapters";
+import { listEvents, readDriveFile, searchDrive, searchEmail } from "@/lib/integrations/adapters";
 import { actClick, actFill, actOpen, actPress, actRead, actSearch, actType, browserAvailable, ensureSession, setWaiting } from "@/lib/browser/engine";
 import { FORM_FIELDS, type FormProfile } from "@/lib/types";
 import type { ToolDef } from "./provider";
@@ -222,7 +222,7 @@ export const TOOLS = [
   }),
   tool({
     name: "request_connection", description: "Ask the user to connect an account Gogo needs (email, calendar, messaging, mobile money, utilities). Shows a Connect card. Call it, then stop and wait for the user's choice.",
-    input: z.object({ service: z.enum(["gmail", "google_calendar", "outlook", "whatsapp", "mobile_money", "electricity"]), reason: z.string().max(200) }),
+    input: z.object({ service: z.enum(["gmail", "google_calendar", "google_drive", "outlook", "whatsapp", "mobile_money", "electricity"]).describe("gmail, google_calendar and google_drive all connect through one Google account sign-in"), reason: z.string().max(200) }),
     async execute(i, ctx) {
       if (ctx.connected.has(i.service)) return { connected: true, note: "Already connected; go ahead and use it." };
       const s = ctx.step(`Asking you to connect ${SERVICES[i.service].name}`);
@@ -263,6 +263,26 @@ export const TOOLS = [
       const s = ctx.step(`Searching your ${SERVICES[via].name}`);
       const r = await searchEmail(ctx.userId, via, i.query, i.max_results || 8);
       s.done("completed", `${r.length} message${r.length === 1 ? "" : "s"}`); return r;
+    },
+  }),
+  tool({
+    name: "search_drive", description: "Search the user's Google Drive by file name or contents. Empty query lists recent files.",
+    input: z.object({ query: z.string().max(200) }),
+    available: (ctx) => ctx.connected.has("google_drive"),
+    async execute(i, ctx) {
+      const s = ctx.step(i.query ? `Searching your Google Drive for “${trunc(i.query, 40)}”` : "Looking at your recent Google Drive files");
+      const r = await searchDrive(ctx.userId, i.query); s.done("completed", `${r.length} file${r.length === 1 ? "" : "s"}`); return r;
+    },
+  }),
+  tool({
+    name: "read_drive_file", description: "Read a Google Drive file (Docs, Sheets as CSV, Slides, PDFs, text) by its id from search_drive.",
+    input: z.object({ id: z.string().min(5).max(200) }),
+    available: (ctx) => ctx.connected.has("google_drive"),
+    async execute(i, ctx) {
+      const s = ctx.step("Reading a file from your Google Drive");
+      const r = await readDriveFile(ctx.userId, i.id); s.done(r.text ? "completed" : "blocked", trunc(r.name, 60));
+      if (r.link && !ctx.sources.some((x) => x.url === r.link)) { ctx.sources.push({ title: r.name, url: r.link }); ctx.emit({ t: "sources", sources: ctx.sources }); }
+      return r;
     },
   }),
   tool({

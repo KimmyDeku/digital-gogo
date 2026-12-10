@@ -6,7 +6,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Icon, Mark } from "@/components/ui/icons";
 import { CATEGORIES, COUNTRIES, CURRENCIES, TIMEZONES, type Automation, type Project, type Task } from "@/lib/types";
 import { DOW, fmtFull, nextRun, parseLocal, toLocalInput } from "@/lib/dates";
-import { SERVICES } from "@/lib/services";
+import { GOOGLE_PERMS, GOOGLE_SERVICES, SERVICES } from "@/lib/services";
 
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 
@@ -125,31 +125,39 @@ export function OnboardingModal() {
       </div>
       <div className="two">
         <div className="field"><label htmlFor="o-cur">Currency</label><select className="input" id="o-cur" name="currency" defaultValue={g.prefs.currency}>{CURRENCIES.map(([c, n]) => <option key={c} value={c}>{c} · {n}</option>)}</select></div>
-        <div className="field"><label htmlFor="o-tz">Time zone</label><select className="input" id="o-tz" name="tz" defaultValue={g.prefs.timezone}>{(TIMEZONES.includes(g.prefs.timezone) ? TIMEZONES : [g.prefs.timezone, ...TIMEZONES]).map((z) => <option key={z}>{z}</option>)}</select></div>
+        {(() => { const dev = Intl.DateTimeFormat().resolvedOptions().timeZone || g.prefs.timezone; const list = TIMEZONES.includes(dev) ? TIMEZONES : [dev, ...TIMEZONES];
+          return <div className="field"><label htmlFor="o-tz">Time zone</label><select className="input" id="o-tz" name="tz" defaultValue={dev}>{list.map((z) => <option key={z}>{z}</option>)}</select><span className="hint">Set from this device.</span></div>; })()}
       </div>
     </Modal>
   );
 }
 
-/** Starts a real OAuth sign-in, or explains exactly what's missing. */
+export const GoogleG = ({ size = 18 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9 3.5l6.7-6.7C35.6 2.5 30.2 0 24 0 14.6 0 6.6 5.4 2.7 13.3l7.8 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.7c4.3-4 6.9-9.9 6.9-17.1z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.8-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.7l7.8-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.5 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.8 6.1C6.6 42.6 14.6 48 24 48z"/></svg>
+);
+
+/** Starts a real OAuth sign-in, or explains exactly what's missing. Google services connect together as one Google account. */
 export function ConnectModal({ service, returnTo, onContinueWithout }: { service: string; returnTo: string; onContinueWithout?: () => void }) {
-  const g = useGogo(); const s = SERVICES[service];
+  const g = useGogo(); const s = SERVICES[service]; const google = s.provider === "google";
   const problem = !s.provider ? `No ${s.name} adapter is installed in this version of Digital Gogo yet.` : g.integrations ? g.integrations[s.provider] : null;
-  const href = s.provider ? `/api/integrations/${s.provider}/connect?services=${service}&return=${encodeURIComponent(returnTo)}` : null;
+  const services = google ? GOOGLE_SERVICES.join(",") : service;
+  const href = s.provider ? `/api/integrations/${s.provider}/connect?services=${services}&return=${encodeURIComponent(returnTo)}` : null;
   return (
-    <Modal title={<div style={{ display: "flex", gap: 12, alignItems: "center", marginBottom: 8 }}><span className="svc-ico big">{s.icon}</span><h2 style={{ margin: 0 }}>Connect {s.name}</h2></div>}
+    <Modal title={<div style={{ display: "flex", gap: 12, alignItems: "center", marginBottom: 8 }}><span className="svc-ico big">{google ? <GoogleG size={24} /> : s.icon}</span><h2 style={{ margin: 0 }}>{google ? "Connect your Google account" : `Connect ${s.name}`}</h2></div>}
       footer={<div className="acts">
         <button type="button" className="btn ghost" onClick={g.closeModal}>Cancel</button>
         {onContinueWithout && <button type="button" className="btn" onClick={() => { g.closeModal(); onContinueWithout(); }}>Continue without</button>}
-        {href && !problem && <a className="btn primary" href={href}>Continue to {s.provider === "google" ? "Google" : "Microsoft"}</a>}
+        {href && !problem && <a className={`btn ${google ? "google-btn" : "primary"}`} href={href}>{google && <GoogleG />}{google ? "Continue with Google" : "Continue to Microsoft"}</a>}
       </div>}>
-      <p className="muted" style={{ marginTop: 0 }}>{s.does}</p>
+      <p className="muted" style={{ marginTop: 0 }}>{google ? "One Google sign-in gives Gogo access to your Gmail, Google Calendar and Google Drive, so it can find what needs a reply, check your schedule and read your documents." : s.does}</p>
       <div className="card" style={{ padding: "14px 16px", margin: "12px 0" }}>
-        <b style={{ fontSize: 14 }}>Gogo will ask for permission to:</b>
-        <ul className="perm">{s.perms.map((p) => <li key={p}><Icon name="check" size={14} />{p}</li>)}</ul>
-        <div className="small faint">You can disconnect at any time in Settings. Gogo never sends anything without your approval.</div>
+        <b style={{ fontSize: 14 }}>Google will ask you to allow Gogo to:</b>
+        <ul className="perm">{(google ? GOOGLE_PERMS : s.perms).map((p) => <li key={p}><Icon name="check" size={14} />{p}</li>)}</ul>
+        <div className="small faint">You choose on Google’s own screen, and can disconnect at any time in Settings. Gogo never sends an email or changes anything without your approval, and never sees your Google password.</div>
       </div>
-      {problem && <div className="note bad">This service can’t be connected on this server yet: {problem.replace(/^not_configured:\w+:/, "")} An administrator can follow the setup steps in the README.</div>}
+      {problem && (google
+        ? <div className="note bad"><b>One-time setup needed.</b> This copy of Digital Gogo doesn’t have its Google sign-in keys yet ({problem.replace(/^not_configured:\w+:/, "")}). Follow “Connect your Google account” in README.md, add the two keys to <code className="code">.env.local</code>, and restart. After that, this button signs you in with Google.</div>
+        : <div className="note bad">This service can’t be connected on this server yet: {problem.replace(/^not_configured:\w+:/, "")}</div>)}
     </Modal>
   );
 }

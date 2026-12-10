@@ -1,9 +1,13 @@
 import "server-only";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { env } from "@/lib/env";
+import { LOCAL_MODE } from "@/lib/local/mode";
+import { localSecret } from "@/lib/local/store";
 
+/** True when tokens can be encrypted: TOKEN_ENCRYPTION_KEY, or in local mode a key derived from the local store. */
+export const encryptionReady = () => env.tokenKey().length >= 32 || LOCAL_MODE;
 function key() {
-  const k = env.tokenKey();
+  const k = env.tokenKey() || (LOCAL_MODE ? "local:" + localSecret() : "");
   if (k.length < 32) throw new Error("TOKEN_ENCRYPTION_KEY must be at least 32 characters");
   return createHash("sha256").update(k).digest();
 }

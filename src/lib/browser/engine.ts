@@ -11,7 +11,7 @@ export interface LogItem { id: number; label: string; status: "in_progress" | "c
 interface Entry {
   sid: string; userId: string; key: string; context: BrowserContext; page: Page;
   status: "working" | "idle" | "closed"; action: string; url: string; title: string;
-  log: LogItem[]; shot: string | null; shotAt: number; lastUsed: number; capturing: boolean; timer: NodeJS.Timeout; waiting: string;
+  log: LogItem[]; shot: string | null; shotAt: number; lastUsed: number; capturing: boolean; timer: NodeJS.Timeout; waiting: string; zoom: number;
 }
 interface State { browser: Browser | null; launching: Promise<Browser> | null; sessions: Map<string, Entry>; exe?: string | null; sweep?: NodeJS.Timeout }
 const g = globalThis as unknown as { __gogoBrowser?: State };
@@ -99,8 +99,10 @@ export async function ensureSession(userId: string, key: string, opts: { locale?
   await context.route("**/*", (r) => { try { const h = new URL(r.request().url()).hostname; if (!allowLocal() && PRIVATE.test(h)) return r.abort(); } catch { /* data: etc. */ } return r.continue(); });
   const page = await context.newPage();
   page.on("dialog", (d) => d.dismiss().catch(() => {}));
+  // Keep the chosen zoom level on every page the session visits.
+  page.on("domcontentloaded", () => { if (e.zoom !== 1) void applyZoom(e); });
   page.on("popup", async (p) => { const u = p.url(); await p.close().catch(() => {}); if (u && u !== "about:blank") await page.goto(u).catch(() => {}); });
-  const e: Entry = { sid: newSid(), userId, key, context, page, status: "idle", action: "", url: "about:blank", title: "", log: [], waiting: "", shot: null, shotAt: 0, lastUsed: Date.now(), capturing: false, timer: setInterval(() => {}, 1 << 30) };
+  const e: Entry = { sid: newSid(), userId, key, context, page, status: "idle", action: "", url: "about:blank", title: "", log: [], waiting: "", zoom: 1, shot: null, shotAt: 0, lastUsed: Date.now(), capturing: false, timer: setInterval(() => {}, 1 << 30) };
   clearInterval(e.timer);
   let tickN = 0;
   e.timer = setInterval(() => { tickN++; const idle = Date.now() - e.lastUsed; if (e.status === "working" || idle < 4000 || (idle < 90_000 && tickN % 4 === 0)) void capture(e); }, 350);
@@ -109,8 +111,10 @@ export async function ensureSession(userId: string, key: string, opts: { locale?
 }
 export function sessionView(sid: string, userId: string, since: number) {
   const e = S.sessions.get(sid); if (!e || e.userId !== userId) return null;
-  return { sid, vw: VW, vh: VH, status: e.status, waiting: e.waiting, action: e.action, url: e.url, title: e.title, log: e.log.slice(-30), alive: e.status !== "closed", shotAt: e.shotAt, shot: e.shotAt > since ? e.shot : null };
+  return { sid, vw: VW, vh: VH, zoom: e.zoom, status: e.status, waiting: e.waiting, action: e.action, url: e.url, title: e.title, log: e.log.slice(-30), alive: e.status !== "closed", shotAt: e.shotAt, shot: e.shotAt > since ? e.shot : null };
 }
+/** Page zoom inside Gogo's browser (like Ctrl + / Ctrl − in a normal browser). */
+async function applyZoom(e: Entry) { await e.page.evaluate(`document.documentElement && (document.documentElement.style.zoom = "${e.zoom}")`).catch(() => {}); await quiet(e.page, 100, 400); }
 /** Hands the browser to the user ("Your turn: type your password"), or takes it back (msg = ""). */
 export function setWaiting(sid: string, userId: string, msg: string) { const e = S.sessions.get(sid); if (e && e.userId === userId) { e.waiting = msg.slice(0, 200); if (msg) { e.log.push({ id: e.log.length + 1, label: "Your turn: " + msg.slice(0, 80), status: "in_progress" }); } else e.log.forEach((l) => { if (l.label.startsWith("Your turn") && l.status === "in_progress") l.status = "completed"; }); } }
 export async function closeSession(sid: string, userId: string) { const e = S.sessions.get(sid); if (e && e.userId === userId) await closeEntry(e); }
@@ -317,7 +321,7 @@ export async function actRead(e: Entry, focus?: string, scroll?: "down" | "up" |
 }
 
 // ---------- the user's own input in the session window ----------
-export type UserInput = { type: "click"; x: number; y: number } | { type: "type"; text: string } | { type: "key"; key: string } | { type: "scroll"; dy: number } | { type: "goto"; url: string } | { type: "back" };
+export type UserInput = { type: "zoom"; level: number } | { type: "click"; x: number; y: number } | { type: "type"; text: string } | { type: "key"; key: string } | { type: "scroll"; dy: number } | { type: "goto"; url: string } | { type: "back" };
 /** Clicks, typing and scrolling done by the user directly in the live window. The user is in charge here,
  *  so the agent's own limits (no passwords, no Pay) don't apply to what they choose to do themselves. */
 export async function userInput(sid: string, userId: string, ev: UserInput) {
@@ -338,6 +342,7 @@ export async function userInput(sid: string, userId: string, ev: UserInput) {
     }
     await settle(page, 2500);
   }
+  else if (ev.type === "zoom") { e.zoom = Math.max(0.5, Math.min(2, Math.round(ev.level * 100) / 100)); await applyZoom(e); }
   else if (ev.type === "back") { await page.goBack({ waitUntil: "domcontentloaded", timeout: 15_000 }).catch(() => {}); await quiet(page, 150, 900); }
   await capture(e);
   return sessionView(sid, userId, 0);

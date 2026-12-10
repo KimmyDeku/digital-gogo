@@ -5,10 +5,10 @@ import { useGogo } from "@/components/app/store";
 import { Toggle } from "@/components/ui/bits";
 import { Icon } from "@/components/ui/icons";
 import { Modal } from "@/components/ui/Modal";
-import { ConnectModal } from "@/components/app/modals";
+import { ConnectModal, GoogleG } from "@/components/app/modals";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { LOCAL_MODE } from "@/lib/local/mode";
-import { SERVICES } from "@/lib/services";
+import { GOOGLE_SERVICES, SERVICES } from "@/lib/services";
 import { COUNTRIES, CURRENCIES, FORM_FIELDS, LANGUAGES, TIMEZONES, type FormProfile, type Prefs } from "@/lib/types";
 import { fmtDay, rel } from "@/lib/dates";
 
@@ -88,11 +88,19 @@ function Personal() {
     <div className="two">{sel("country", COUNTRIES, "Country")}{text("city", "City", "e.g. Harare")}</div>
     <div className="two">{sel("timezone", TIMEZONES.includes(p.timezone) ? TIMEZONES : [p.timezone, ...TIMEZONES], "Time zone")}{sel("currency", CURRENCIES.map(([c, n]) => [c, `${c} · ${n}`] as [string, string]), "Currency")}</div>
     {sel("date_format", [["day-first", "12 December 2026"], ["month-first", "December 12, 2026"]], "Date format")}
+    <DeviceZone />
     <FxCheck />
     <FormDetails />
     <h3 style={{ fontSize: 19, marginTop: 22 }}>What Gogo remembers</h3><p className="small muted">Gogo notes lasting preferences you mention. Correct or delete anything here.</p>
     <Memories />
   </>);
+}
+
+function DeviceZone() {
+  const g = useGogo(); const [dev, setDev] = useState("");
+  useEffect(() => { setDev(Intl.DateTimeFormat().resolvedOptions().timeZone || ""); }, []);
+  if (!dev || dev === g.prefs.timezone) return null;
+  return <div className="banner">This device is set to <b>{dev}</b>, but Gogo is using <b>{g.prefs.timezone}</b> for times and reminders. <button className="btn sm" style={{ marginLeft: 6 }} onClick={() => g.savePrefs({ timezone: dev })}>Use {dev}</button></div>;
 }
 
 function FormDetails() {
@@ -136,19 +144,34 @@ function Memories() {
 
 function Services() {
   const g = useGogo(); const [busy, setBusy] = useState("");
+  const gconn = g.connected_services.filter((c) => GOOGLE_SERVICES.includes(c.service));
+  const gEmail = gconn.find((c) => c.account_email)?.account_email;
+  const gProblem = g.integrations?.google;
+  const disconnect = async (ids: string[]) => {
+    setBusy(ids.join()); try { for (const id of ids) { await g.api("/api/integrations/disconnect", { method: "POST", body: JSON.stringify({ service: id }) }); const c = g.connected_services.find((x) => x.service === id); if (c) g.drop("connected_services", c.id); } g.toast("Disconnected"); } catch (e) { g.toast((e as Error).message); } setBusy("");
+  };
   return (<>
-    <h2>Connected services</h2><p className="muted">Gogo only uses services you’ve connected, and asks before sending, booking or paying anything.</p>
-    {Object.values(SERVICES).map((s) => {
+    <h2>Connected services</h2><p className="muted">Gogo only uses accounts you’ve connected, and asks before sending, booking or paying anything.</p>
+    <div className="svc google-row"><div className="logo"><GoogleG size={22} /></div>
+      <div className="grow"><b>Google account</b><div className="small muted">Gmail, Google Calendar and Google Drive, with one sign-in.</div>
+        {gconn.length > 0 && <div className="acct">{gEmail ? `Signed in as ${gEmail} · ` : ""}{gconn.map((c) => SERVICES[c.service]?.name).join(", ")} connected</div>}
+        {!gconn.length && gProblem && <div className="acct">Needs a one-time setup on this computer (see README → Connect your Google account)</div>}</div>
+      {gconn.length ? <><span className="pill ok">Connected</span>
+        {gconn.length < GOOGLE_SERVICES.length && <button className="btn sm" onClick={() => g.openModal(<ConnectModal service="gmail" returnTo="/settings" />)}>Add the rest</button>}
+        <button className="btn sm" disabled={!!busy} onClick={() => disconnect(gconn.map((c) => c.service))}>Disconnect</button></>
+        : <button className="btn sm google-btn" onClick={() => g.openModal(<ConnectModal service="gmail" returnTo="/settings" />)}><GoogleG size={16} /> Connect</button>}
+    </div>
+    {Object.values(SERVICES).filter((s) => !GOOGLE_SERVICES.includes(s.id)).map((s) => {
       const c = g.connected_services.find((x) => x.service === s.id);
       const problem = !s.provider ? "No adapter yet" : g.integrations?.[s.provider] ? "Not set up on this server" : null;
       return (
         <div className="svc" key={s.id}><div className="logo">{s.icon}</div>
           <div className="grow"><b>{s.name}</b><div className="small muted">{s.does}</div>{c && <div className="acct">{c.account_email ? `Signed in as ${c.account_email} · ` : ""}connected {rel(c.connected_at, g.fmt)}</div>}{!c && problem && <div className="acct">{problem}</div>}</div>
-          {c ? <><span className="pill ok">Connected</span><button className="btn sm" disabled={busy === s.id} onClick={async () => { setBusy(s.id); try { await g.api("/api/integrations/disconnect", { method: "POST", body: JSON.stringify({ service: s.id }) }); g.drop("connected_services", c.id); g.toast(`${s.name} disconnected`); } catch (e) { g.toast((e as Error).message); } setBusy(""); }}>Disconnect</button></>
+          {c ? <><span className="pill ok">Connected</span><button className="btn sm" disabled={busy === s.id} onClick={() => disconnect([s.id])}>Disconnect</button></>
             : <><span className="pill">Not connected</span><button className="btn sm" onClick={() => g.openModal(<ConnectModal service={s.id} returnTo="/settings" />)}>Connect</button></>}
         </div>);
     })}
-    <p className="small faint" style={{ marginTop: 14 }}>Gmail, Google Calendar and Outlook use real sign-in with Google or Microsoft. WhatsApp, mobile money and prepaid electricity need provider adapters that aren’t built yet; they stay disconnected rather than pretending.</p>
+    <p className="small faint" style={{ marginTop: 14 }}>Google and Microsoft use their own sign-in screens; Gogo never sees your password. WhatsApp, mobile money and prepaid electricity need provider adapters that aren’t built yet; they stay disconnected rather than pretending.</p>
   </>);
 }
 

@@ -213,6 +213,7 @@ export function signIn(email: string, password: string): LocalUser {
   if (!u || !verify(password, u.password)) throw new Error("Invalid login credentials");
   return pub(u);
 }
+export function localSecret() { return load().meta.secret; }
 export function getAuthUser(id: string): LocalUser | null { const u = load().auth_users.find((x) => x.id === id); return u ? pub(u) : null; }
 export function updateAuthUser(id: string, p: { email?: string; password?: string }) {
   const data = load(); const u = data.auth_users.find((x) => x.id === id); if (!u) throw new Error("Account not found");

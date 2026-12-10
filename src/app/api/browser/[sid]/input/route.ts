@@ -6,6 +6,7 @@ import { userInput } from "@/lib/browser/engine";
 export const runtime = "nodejs";
 
 const Input = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("zoom"), level: z.number().min(0.25).max(3) }),
   z.object({ type: z.literal("click"), x: z.number(), y: z.number() }),
   z.object({ type: z.literal("type"), text: z.string().min(1).max(500) }),
   z.object({ type: z.literal("key"), key: z.string().max(20) }),

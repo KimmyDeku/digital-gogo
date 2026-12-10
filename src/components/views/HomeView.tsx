@@ -89,8 +89,8 @@ export function HomeView() {
         {g.integrations.local && <><b>Local mode.</b> Your account and data are saved on this computer in the <code className="code">.data</code> folder, with no database needed.</>}
       </div>}
       <header className="hello"><div>
-        <h1>{greet}{name ? `, ${name}` : ""}. What shall we take care of today?</h1>
-        <div className="date">{fmtDate(now, g.fmt, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}{g.prefs.city ? " · " + g.prefs.city : ""}</div>
+        <h1 suppressHydrationWarning>{greet}{name ? `, ${name}` : ""}. What shall we take care of today?</h1>
+        <div className="date" suppressHydrationWarning>{fmtDate(now, g.fmt, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}{g.prefs.city ? " · " + g.prefs.city : ""}</div>
       </div></header>
       <div className="frieze" />
       <Composer big placeholder="Ask Gogo to organise, plan, research or take care of something…" initial={seed} onSend={(text, attachments) => { g.send({ convId: null, text, attachments }); router.push("/chat"); }} />

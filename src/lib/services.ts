@@ -8,6 +8,8 @@ export const SERVICES: Record<string, ServiceInfo> = {
     scopes: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.send"] },
   google_calendar: { id: "google_calendar", name: "Google Calendar", icon: "G", provider: "google", does: "Read your schedule, spot clashes and suggest times.",
     perms: ["See your events and free time"], scopes: ["https://www.googleapis.com/auth/calendar.readonly"] },
+  google_drive: { id: "google_drive", name: "Google Drive", icon: "D", provider: "google", does: "Find and read your documents, spreadsheets and PDFs.",
+    perms: ["Search and read your Google Drive files (read only)"], scopes: ["https://www.googleapis.com/auth/drive.readonly"] },
   outlook: { id: "outlook", name: "Microsoft Outlook", icon: "O", provider: "microsoft", does: "Email and calendar for work accounts.",
     perms: ["Read your email and calendar", "Send an email only after you approve it"], scopes: ["Mail.Read", "Mail.Send", "Calendars.Read"] },
   whatsapp: { id: "whatsapp", name: "WhatsApp", icon: "W", provider: null, does: "Send messages you approve.", perms: ["Send a message only after you approve it"], scopes: [] },
@@ -15,3 +17,6 @@ export const SERVICES: Record<string, ServiceInfo> = {
   electricity: { id: "electricity", name: "Prepaid electricity", icon: "⚡", provider: null, does: "ZESA, Eskom and other prepaid tokens, where providers allow it.", perms: ["Buy tokens only after you approve each purchase"], scopes: [] },
 };
 export const SERVICE_IDS = Object.keys(SERVICES);
+/** Everything one Google sign-in connects. */
+export const GOOGLE_SERVICES = ["gmail", "google_calendar", "google_drive"];
+export const GOOGLE_PERMS = ["See your name and email address", "Read your email to find what needs a reply", "Send an email only after you approve it", "See your calendar events and free time", "Search and read your Google Drive files (read only)"];

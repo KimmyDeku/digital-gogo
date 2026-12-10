@@ -119,11 +119,24 @@ Requires Node.js 20.9 or later.
 
 ### 5. Optional integrations
 
-**Gmail + Google Calendar**
-1. Google Cloud Console → create a project → enable **Gmail API** and **Google Calendar API**.
-2. OAuth consent screen: add scopes `gmail.readonly`, `gmail.send`, `calendar.readonly`, `openid`, `email`. (Gmail scopes are restricted; for public release Google requires verification. In testing mode add your test users.)
-3. Credentials → OAuth client ID (Web application). Authorised redirect URI: `{NEXT_PUBLIC_APP_URL}/api/integrations/google/callback`.
-4. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+**Connect your Google account (Gmail, Google Calendar, Google Drive)**
+
+One Google sign-in gives Gogo access to all three. Each copy of Digital Gogo needs its own pair of Google sign-in keys, made once (about 10 minutes, free):
+
+1. Go to https://console.cloud.google.com and sign in with your Google account. Create a project (top bar → **New project**, name it `Digital Gogo`).
+2. **APIs & Services → Library**: search for and **Enable** each of **Gmail API**, **Google Calendar API** and **Google Drive API**.
+3. **APIs & Services → OAuth consent screen** (or **Google Auth Platform → Branding**): choose **External**, app name `Digital Gogo`, your email as support and developer contact. Under **Audience / Test users**, add your own Gmail address.
+4. **Data access / Scopes**: add `openid`, `email`, `gmail.readonly`, `gmail.send`, `calendar.readonly` and `drive.readonly`.
+5. **Credentials → Create credentials → OAuth client ID** → type **Web application**. Under **Authorised redirect URIs** add exactly: `http://localhost:3000/api/integrations/google/callback` (on a server, use `{NEXT_PUBLIC_APP_URL}/api/integrations/google/callback`). Click **Create** and copy the **Client ID** and **Client secret**.
+6. Add them to `.env.local` and restart Digital Gogo:
+   ```
+   GOOGLE_CLIENT_ID=...apps.googleusercontent.com
+   GOOGLE_CLIENT_SECRET=...
+   ```
+   In local mode nothing else is needed (tokens are encrypted with a key kept in `.data`). With Supabase, also set `TOKEN_ENCRYPTION_KEY`.
+7. In Gogo: **Settings → Connected services → Google account → Connect**, or tap **Continue with Google** when Gogo asks. Google will say the app is unverified while it's in testing: choose **Continue**, tick the permissions, and you're connected.
+
+While the app is in Google's "testing" mode, only the test users you added can connect, and Google may ask you to reconnect about once a week. Publishing the app for everyone requires Google's verification because Gmail and Drive access are sensitive.
 
 **Microsoft Outlook (mail + calendar)**
 1. Microsoft Entra ID → App registrations → New registration. Redirect URI (Web): `{NEXT_PUBLIC_APP_URL}/api/integrations/microsoft/callback`.
