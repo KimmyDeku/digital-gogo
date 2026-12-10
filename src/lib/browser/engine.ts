@@ -14,7 +14,9 @@ interface Entry {
   log: LogItem[]; shot: string | null; shotAt: number; lastUsed: number; capturing: boolean; timer: NodeJS.Timeout; waiting: string; zoom: number;
   /** Typed into a form that hasn't been submitted yet (closing now would lose it). */ dirty: boolean;
   /** Set on a session that carries on from a finished one: the page to reopen before acting on it. */ resumeUrl: string; resumedFrom: string;
+  /** Windows watching this session live (screen frames + state), and whether the screen is streamed. */ subs: Set<(ev: StreamEvent) => void>; streaming: boolean; stateT: NodeJS.Timeout | null;
 }
+export type StreamEvent = { type: "frame"; shot: string; at: number } | { type: "state"; view: Record<string, unknown> } | { type: "end" };
 export interface SessionResult { summary: string; highlights: { title: string; detail?: string; url?: string }[]; questions: string[]; url: string; title: string; finishedAt: string }
 /** What stays of a finished session: its last screen, plan and results (the browser itself is closed). */
 interface Finished {
@@ -62,6 +64,9 @@ async function getBrowser(): Promise<Browser> {
   return S.launching;
 }
 
+/** Starts the browser in the background (e.g. while the AI is still thinking), so the first step is quick. */
+export function warmUp() { if (browserExecutable() && !S.browser?.isConnected() && !S.launching) getBrowser().catch(() => {}); }
+
 // ---------- safety ----------
 const PRIVATE = /^(localhost|.*\.local|.*\.internal|0\.0\.0\.0|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|169\.254\.\d+\.\d+|\[?::1\]?|\[?f[cd][0-9a-f]{2}:.*)$/i;
 const allowLocal = () => /^(1|true|yes)$/i.test(process.env.BROWSER_ALLOW_LOCAL || "");
@@ -87,13 +92,19 @@ function sweep() {
 }
 async function closeEntry(e: Entry) {
   clearInterval(e.timer); e.status = "closed"; S.sessions.delete(e.sid);
+  if (e.stateT) clearTimeout(e.stateT);
+  // Watching windows get the final view (results, if the session finished) and then the end of the stream.
+  const subs = [...e.subs]; e.subs.clear();
+  const fin = S.finished.get(e.sid); const end = fin ? sessionView(e.sid, e.userId, Number.MAX_SAFE_INTEGER) : { ...stateOf(e), ended: true, alive: false };
+  for (const f of subs) { if (end) { const { shot: _s, ...view } = end as Record<string, unknown>; void _s; f({ type: "state", view }); } f({ type: "end" }); }
   await e.context.close().catch(() => {});
 }
 async function capture(e: Entry) {
   if (e.capturing || e.page.isClosed()) return; e.capturing = true;
   try {
-    const buf = await e.page.screenshot({ type: "jpeg", quality: 50, timeout: 4000, animations: "disabled", caret: "initial" });
+    const buf = await e.page.screenshot({ type: "jpeg", quality: 55, timeout: 4000 });
     e.shot = "data:image/jpeg;base64," + buf.toString("base64"); e.shotAt = Date.now();
+    for (const f of e.subs) f({ type: "frame", shot: e.shot, at: e.shotAt });
     e.url = e.page.url(); e.title = await e.page.title().catch(() => e.title);
   } catch { /* page busy navigating; next tick */ } finally { e.capturing = false; }
 }
@@ -111,23 +122,70 @@ export async function ensureSession(userId: string, key: string, opts: { locale?
     userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
   });
   // Block requests to this computer / the local network, including redirects and page scripts.
-  await context.route("**/*", (r) => { try { const h = new URL(r.request().url()).hostname; if (!allowLocal() && PRIVATE.test(h)) return r.abort(); } catch { /* data: etc. */ } return r.continue(); });
+  // Also skips ads, trackers and video, which make pages slow to load and busy to read.
+  await context.route("**/*", (r) => {
+    const req = r.request();
+    try { const h = new URL(req.url()).hostname; if (!allowLocal() && PRIVATE.test(h)) return r.abort(); if (BLOCK_HOSTS.test(h)) return r.abort(); } catch { /* data: etc. */ }
+    if (req.resourceType() === "media") return r.abort();
+    return r.continue();
+  });
   const page = await context.newPage();
   page.on("dialog", (d) => d.dismiss().catch(() => {}));
-  page.on("framenavigated", (f) => { if (f === page.mainFrame()) e.dirty = false; });
+  page.on("framenavigated", (f) => { if (f === page.mainFrame()) { e.dirty = false; e.url = page.url(); pushState(e); } });
+  page.on("load", async () => { e.title = await page.title().catch(() => e.title); pushState(e); });
   // Keep the chosen zoom level on every page the session visits.
   page.on("domcontentloaded", () => { if (e.zoom !== 1) void applyZoom(e); });
   page.on("popup", async (p) => { const u = p.url(); await p.close().catch(() => {}); if (u && u !== "about:blank") await page.goto(u).catch(() => {}); });
-  const e: Entry = { sid: newSid(), userId, key, context, page, status: "idle", action: "", url: "about:blank", title: "", log: [], waiting: "", zoom: prev?.zoom || 1, shot: null, shotAt: 0, lastUsed: Date.now(), capturing: false, timer: setInterval(() => {}, 1 << 30), dirty: false, resumeUrl: "", resumedFrom: "" };
+  const e: Entry = { sid: newSid(), userId, key, context, page, status: "idle", action: "", url: "about:blank", title: "", log: [], waiting: "", zoom: prev?.zoom || 1, shot: null, shotAt: 0, lastUsed: Date.now(), capturing: false, timer: setInterval(() => {}, 1 << 30), dirty: false, resumeUrl: "", resumedFrom: "", subs: new Set(), streaming: false, stateT: null };
   if (prev) {
     e.resumedFrom = prev.sid; e.resumeUrl = prev.url && prev.url !== "about:blank" ? prev.url : "";
     e.log.push({ id: 1, label: `Resuming from session ${prev.sid}`, status: "completed" });
   }
   clearInterval(e.timer);
-  let tickN = 0;
-  e.timer = setInterval(() => { tickN++; const idle = Date.now() - e.lastUsed; if (e.status === "working" || idle < 4000 || (idle < 90_000 && tickN % 4 === 0)) void capture(e); }, 350);
+  // The window's picture: Chrome sends a frame whenever the page changes (smooth, no polling, nothing paused).
+  // If that isn't available, fall back to taking screenshots.
+  e.streaming = await startScreencast(e).then(() => true, () => false);
+  if (!e.streaming) {
+    let tickN = 0;
+    e.timer = setInterval(() => { tickN++; const idle = Date.now() - e.lastUsed; if (e.status === "working" || idle < 4000 || (idle < 90_000 && tickN % 4 === 0)) void capture(e); }, 350);
+  }
   S.sessions.set(e.sid, e); sweep();
   return { entry: e, created: true };
+}
+const BLOCK_HOSTS = /(^|\.)(doubleclick\.net|googlesyndication\.com|googleadservices\.com|google-analytics\.com|googletagmanager\.com|googletagservices\.com|adservice\.google\.[a-z.]+|facebook\.net|connect\.facebook\.net|hotjar\.com|clarity\.ms|scorecardresearch\.com|taboola\.com|outbrain\.com|criteo\.(com|net)|adnxs\.com|amazon-adsystem\.com|quantserve\.com|moatads\.com|pubmatic\.com|rubiconproject\.com|segment\.(io|com)|mixpanel\.com|newrelic\.com|nr-data\.net|optimizely\.com|tiktok(analytics)?\.com\/i18n\/pixel|bat\.bing\.com|ads\.linkedin\.com|snap\.licdn\.com)$/i;
+
+async function startScreencast(e: Entry) {
+  const cdp = await e.context.newCDPSession(e.page);
+  let last = 0, pending: string | null = null, t: NodeJS.Timeout | null = null;
+  const flush = () => { t = null; if (!pending) return; last = Date.now(); const shot = pending; pending = null; e.shot = shot; e.shotAt = last; for (const f of e.subs) f({ type: "frame", shot, at: last }); };
+  cdp.on("Page.screencastFrame", (f: { data: string; sessionId: number }) => {
+    cdp.send("Page.screencastFrameAck", { sessionId: f.sessionId }).catch(() => {});
+    pending = "data:image/jpeg;base64," + f.data;
+    // At most ~25 frames a second reach the window; the newest frame always wins.
+    const wait = 40 - (Date.now() - last);
+    if (wait <= 0) flush(); else if (!t) t = setTimeout(flush, wait);
+  });
+  await cdp.send("Page.startScreencast", { format: "jpeg", quality: 60, maxWidth: VW, maxHeight: VH, everyNthFrame: 1 });
+}
+function stateOf(e: Entry) { return { sid: e.sid, vw: VW, vh: VH, zoom: e.zoom, status: e.status, waiting: e.waiting, action: e.action, url: e.url, title: e.title, log: e.log.slice(-30), alive: e.status !== "closed", shotAt: e.shotAt, resumedFrom: e.resumedFrom }; }
+/** Tells watching windows that the session's status, step list, address or zoom changed (batched). */
+function pushState(e: Entry) {
+  if (!e.subs.size || e.stateT) return;
+  e.stateT = setTimeout(() => { e.stateT = null; const view = stateOf(e); for (const f of e.subs) f({ type: "state", view }); }, 30);
+}
+/** Live updates for one session's window: the current state and screen at once, then every change.
+ *  Returns null if the session isn't this user's; a finished session sends its final view and ends. */
+export function watchSession(sid: string, userId: string, fn: (ev: StreamEvent) => void): (() => void) | null {
+  const e = S.sessions.get(sid);
+  if (!e || e.userId !== userId) {
+    const v = sessionView(sid, userId, 0); if (!v) return null;
+    const { shot, ...view } = v; fn({ type: "state", view }); if (shot) fn({ type: "frame", shot, at: v.shotAt }); fn({ type: "end" });
+    return () => {};
+  }
+  fn({ type: "state", view: stateOf(e) }); if (e.shot) fn({ type: "frame", shot: e.shot, at: e.shotAt });
+  if (!e.streaming) void capture(e).then(() => { if (e.shot) fn({ type: "frame", shot: e.shot, at: e.shotAt }); });
+  e.subs.add(fn);
+  return () => { e.subs.delete(fn); };
 }
 export function sessionView(sid: string, userId: string, since: number) {
   const e = S.sessions.get(sid);
@@ -152,7 +210,8 @@ export const canFinish = (e: Entry) => !e.waiting && !e.dirty && e.status !== "w
 /** Ends a session once its task is done: keeps the last screen, the plan (all marked done) and the results to
  *  show in the window, remembers the page and sign-ins so the next session can carry on, then closes the browser. */
 export async function finishSession(e: Entry, r: Omit<SessionResult, "url" | "title" | "finishedAt">) {
-  await capture(e);
+  if (!e.shot || !e.streaming) await capture(e);
+  e.url = e.page.url(); e.title = await e.page.title().catch(() => e.title);
   const storage = await e.context.storageState().catch(() => null);
   e.log.forEach((l) => { if (l.status === "in_progress") l.status = "completed"; });
   e.log.push({ id: e.log.length + 1, label: "Session completed · results shown", status: "completed" });
@@ -167,28 +226,28 @@ export async function finishSession(e: Entry, r: Omit<SessionResult, "url" | "ti
 async function resume(e: Entry) {
   if (!e.resumeUrl) return; const u = e.resumeUrl; e.resumeUrl = "";
   await step(e, `Reopening ${u.replace(/^https?:\/\/(www\.)?/, "").split(/[/?#]/)[0]} where session ${e.resumedFrom} left off`, async () => {
-    await e.page.goto(u, { waitUntil: "domcontentloaded", timeout: 30_000 }); await settle(e.page, 3000);
+    await e.page.goto(u, { waitUntil: "domcontentloaded", timeout: 30_000 }); await settle(e.page, 2200);
   }).catch(() => {});
 }
 /** Page zoom inside Gogo's browser (like Ctrl + / Ctrl − in a normal browser). */
-async function applyZoom(e: Entry) { await e.page.evaluate(`document.documentElement && (document.documentElement.style.zoom = "${e.zoom}")`).catch(() => {}); await quiet(e.page, 100, 400); }
+async function applyZoom(e: Entry) { pushState(e); await e.page.evaluate(`document.documentElement && (document.documentElement.style.zoom = "${e.zoom}")`).catch(() => {}); }
 /** Hands the browser to the user ("Your turn: type your password"), or takes it back (msg = ""). */
-export function setWaiting(sid: string, userId: string, msg: string) { const e = S.sessions.get(sid); if (e && e.userId === userId) { e.waiting = msg.slice(0, 200); if (msg) { e.log.push({ id: e.log.length + 1, label: "Your turn: " + msg.slice(0, 80), status: "in_progress" }); } else e.log.forEach((l) => { if (l.label.startsWith("Your turn") && l.status === "in_progress") l.status = "completed"; }); } }
+export function setWaiting(sid: string, userId: string, msg: string) { const e = S.sessions.get(sid); if (e && e.userId === userId) { e.waiting = msg.slice(0, 200); if (msg) { e.log.push({ id: e.log.length + 1, label: "Your turn: " + msg.slice(0, 80), status: "in_progress" }); } else e.log.forEach((l) => { if (l.label.startsWith("Your turn") && l.status === "in_progress") l.status = "completed"; }); pushState(e); } }
 export async function closeSession(sid: string, userId: string) { const e = S.sessions.get(sid); if (e && e.userId === userId) await closeEntry(e); }
 
 /** Runs one visible step: shown in the window's status line and plan, screenshotted when done. */
 async function step<T>(e: Entry, label: string, fn: () => Promise<T>): Promise<T> {
   if (e.waiting) { e.waiting = ""; e.log.forEach((l) => { if (l.label.startsWith("Your turn") && l.status === "in_progress") l.status = "completed"; }); }
   const item: LogItem = { id: e.log.length + 1, label, status: "in_progress" }; e.log.push(item);
-  e.status = "working"; e.action = label; e.lastUsed = Date.now();
+  e.status = "working"; e.action = label; e.lastUsed = Date.now(); pushState(e);
   try { const r = await fn(); item.status = "completed"; return r; }
   catch (err) { item.status = /doesn.t press|won.t type|only browses/i.test((err as Error).message) ? "blocked" : "failed"; throw err; }
-  finally { e.status = "idle"; e.action = ""; e.lastUsed = Date.now(); await capture(e); }
+  finally { e.status = "idle"; e.action = ""; e.lastUsed = Date.now(); e.url = e.page.url(); pushState(e); if (!e.streaming) await capture(e); }
 }
 /** Waits until the page has loaded enough and stopped changing (fast: usually well under a second). */
-async function settle(page: Page, max = 3000) {
+async function settle(page: Page, max = 2000) {
   await page.waitForLoadState("domcontentloaded", { timeout: 12_000 }).catch(() => {});
-  await quiet(page, 250, max);
+  await quiet(page, 160, max);
 }
 /** Resolves once the DOM has had no changes for `ms`, or after `max`. */
 async function quiet(page: Page, ms = 200, max = 1500) {
@@ -269,11 +328,14 @@ async function find(page: Page, t: string, kind: "click" | "field"): Promise<Loc
     ? [page.getByRole("button", { name: rx }), page.getByRole("link", { name: rx }), page.getByRole("option", { name: rx }), page.getByRole("tab", { name: rx }), page.getByRole("menuitem", { name: rx }), page.getByRole("radio", { name: rx }), page.getByRole("checkbox", { name: rx }), page.getByText(t, { exact: true }), page.getByText(rx)]
     : [page.getByRole("combobox", { name: rx }), page.getByRole("textbox", { name: rx }), page.getByRole("searchbox", { name: rx }), page.getByLabel(rx), page.getByPlaceholder(rx), page.locator(`[name="${esc}" i]`), page.locator(`[aria-label*="${esc}" i]`)];
   if (/^[#.[]|^[a-z]+[#.[]/i.test(t)) cands.unshift(page.locator(t));
-  for (const c of cands) {
+  // Check every way of finding it at the same time, then take the best (earliest) match that is visible.
+  const firstVisible = async (c: Locator) => {
     const n = await c.count().catch(() => 0);
     for (let i = 0; i < Math.min(n, 6); i++) { const el = c.nth(i); if (await el.isVisible().catch(() => false)) return el; }
-  }
-  return null;
+    return null;
+  };
+  const found = await Promise.all(cands.map(firstVisible));
+  return found.find((x) => x) || null;
 }
 const describe = (el: Locator) => el.evaluate((n) => [(n as HTMLElement).innerText, n.getAttribute("aria-label"), n.getAttribute("value"), n.getAttribute("name"), n.getAttribute("id"), n.getAttribute("placeholder"), n.getAttribute("autocomplete"), n.getAttribute("type")].filter(Boolean).join(" ")).catch(() => "");
 const ACTIVE_INFO = `(() => { const a = document.activeElement; if (!a) return { secret: false, combo: false };
@@ -294,17 +356,18 @@ async function typeInto(e: Entry, field: string, text: string) {
     if (/\btype=?password|\bpassword\b/i.test(info) || /\bcc-|one-time-code/.test(info) || SECRET_FIELD.test(info) || SECRET_FIELD.test(field)) throw new Error(NOT_SECRET);
     await el.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {});
     await el.click({ timeout: 6000 });
-    await quiet(page, 120, 700);
+    await quiet(page, 90, 500);
   }
   const act = (await page.evaluate(ACTIVE_INFO).catch(() => ({ secret: false, combo: false, info: "" }))) as { secret: boolean; combo: boolean; info?: string };
   if (act.secret || SECRET_FIELD.test(act.info || "")) throw new Error(NOT_SECRET);
   await page.keyboard.press("ControlOrMeta+A"); await page.keyboard.press("Backspace");
-  await page.keyboard.type(text, { delay: 12 });
+  // Plain fields get the text at once; autocomplete fields get real keystrokes so their suggestions appear.
+  if (act.combo) await page.keyboard.type(text, { delay: 8 }); else await page.keyboard.insertText(text);
   if (act.combo) {
     const opt = page.locator('[role="option"]:visible, [role="listbox"] li:visible').first();
     if (await opt.waitFor({ state: "visible", timeout: 1800 }).then(() => true, () => false)) { await quiet(page, 150, 700); await page.locator('[role="option"]:visible, [role="listbox"] li:visible').first().click({ timeout: 3000 }).catch(() => page.keyboard.press("Enter")); }
   }
-  await quiet(page, 150, 900);
+  await quiet(page, 110, 700);
 }
 
 export async function actOpen(e: Entry, url: string) {
@@ -322,7 +385,7 @@ export async function actSearch(e: Entry, query: string) {
     await e.page.goto("https://html.duckduckgo.com/html/", { waitUntil: "domcontentloaded", timeout: 30_000 });
     const box = e.page.locator('input[name="q"]').first();
     if (await box.isVisible().catch(() => false)) {
-      await box.click({ timeout: 4000 }); await e.page.keyboard.type(query, { delay: 12 }); await e.page.keyboard.press("Enter");
+      await box.click({ timeout: 4000 }); await e.page.keyboard.insertText(query); await e.page.keyboard.press("Enter");
       await e.page.waitForLoadState("domcontentloaded", { timeout: 20_000 }).catch(() => {});
     } else await e.page.goto(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, { waitUntil: "domcontentloaded", timeout: 30_000 });
     await quiet(e.page, 150, 1000);
@@ -339,7 +402,7 @@ export async function actClick(e: Entry, target: string) {
     await el.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {});
     await el.click({ timeout: 6000 });
     if (/search|submit|find|apply|done|continue|next|go\b|sign ?in|log ?in|save/i.test(target)) e.dirty = false;
-    await settle(e.page, 2500);
+    await settle(e.page, 1800);
     return read(e);
   });
 }
@@ -347,7 +410,7 @@ export async function actType(e: Entry, field: string, text: string, submit: boo
   await resume(e);
   return step(e, `Typing “${text.slice(0, 40)}” into ${field.slice(0, 40) || "the page"}`, async () => {
     await typeInto(e, field, text); e.dirty = !submit;
-    if (submit) { await e.page.keyboard.press("Enter"); await settle(e.page, 3000); }
+    if (submit) { await e.page.keyboard.press("Enter"); await settle(e.page, 2200); }
     return read(e);
   });
 }
@@ -360,7 +423,7 @@ export async function actFill(e: Entry, fields: { field: string; text: string }[
       try { await typeInto(e, f.field, f.text); done.push(f.field); e.dirty = !submit; }
       catch (err) { const r = await read(e); return { ...r, filled: done, failed: { field: f.field, reason: (err as Error).message.split("\n")[0] } }; }
     }
-    if (submit) { await e.page.keyboard.press("Enter"); await settle(e.page, 3000); }
+    if (submit) { await e.page.keyboard.press("Enter"); await settle(e.page, 2200); }
     return { ...(await read(e)), filled: done };
   });
 }
@@ -371,7 +434,7 @@ export async function actPress(e: Entry, key: string) {
     if (key === "Back") await e.page.goBack({ waitUntil: "domcontentloaded", timeout: 15_000 }).catch(() => {});
     else if (KEYS.includes(key)) await e.page.keyboard.press(key === "Space" ? " " : key);
     else throw new Error(`Unsupported key ${key}`);
-    await settle(e.page, 2500);
+    await settle(e.page, 1800);
     return read(e);
   });
 }
@@ -391,23 +454,28 @@ export type UserInput = { type: "zoom"; level: number } | { type: "click"; x: nu
 export async function userInput(sid: string, userId: string, ev: UserInput) {
   const e = S.sessions.get(sid); if (!e || e.userId !== userId || e.page.isClosed()) return null;
   e.lastUsed = Date.now(); const page = e.page; if (ev.type !== "zoom") e.resumeUrl = "";
-  if (ev.type === "click") { await page.mouse.click(Math.max(0, Math.min(VW, ev.x)), Math.max(0, Math.min(VH, ev.y))); await quiet(page, 150, 900); }
+  // With a live picture stream the window sees changes as they happen, so input returns at once;
+  // without it, wait briefly for the page to react and take a screenshot.
+  const live = e.streaming; const settleIf = (q: number, max: number) => (live ? Promise.resolve() : quiet(page, q, max));
+  if (ev.type === "click") { await page.mouse.click(Math.max(0, Math.min(VW, ev.x)), Math.max(0, Math.min(VH, ev.y))); await settleIf(150, 900); }
   else if (ev.type === "type") { await page.keyboard.type(ev.text.slice(0, 500)); e.dirty = true; }
-  else if (ev.type === "key") { if (ev.key === "SelectAll") await page.keyboard.press("ControlOrMeta+A"); else if (KEYS.includes(ev.key)) await page.keyboard.press(ev.key === "Space" ? " " : ev.key); await quiet(page, 120, 700); }
-  else if (ev.type === "scroll") { await page.mouse.wheel(0, Math.max(-2000, Math.min(2000, ev.dy))); await quiet(page, 100, 400); }
+  else if (ev.type === "key") { if (ev.key === "SelectAll") await page.keyboard.press("ControlOrMeta+A"); else if (KEYS.includes(ev.key)) await page.keyboard.press(ev.key === "Space" ? " " : ev.key); await settleIf(120, 700); }
+  else if (ev.type === "scroll") { await page.mouse.wheel(0, Math.max(-2000, Math.min(2000, ev.dy))); await settleIf(100, 400); }
   else if (ev.type === "goto") {
     // Like a normal address bar: words are searched; a bare address tries https first, then http.
-    const raw = ev.url.trim();
-    if (/\s/.test(raw) || !/[.:]/.test(raw)) await page.goto(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(raw)}`, { waitUntil: "domcontentloaded", timeout: 30_000 });
+    const raw = ev.url.trim(); const waitUntil = live ? "commit" as const : "domcontentloaded" as const;
+    if (/\s/.test(raw) || !/[.:]/.test(raw)) await page.goto(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(raw)}`, { waitUntil, timeout: 30_000 });
     else {
       const u = checkUrl(raw);
-      try { await page.goto(u, { waitUntil: "domcontentloaded", timeout: 20_000 }); }
-      catch (err) { if (/^[a-z]+:\/\//i.test(raw)) throw err; await page.goto(checkUrl("http://" + raw), { waitUntil: "domcontentloaded", timeout: 20_000 }); }
+      try { await page.goto(u, { waitUntil, timeout: 20_000 }); }
+      catch (err) { if (/^[a-z]+:\/\//i.test(raw)) throw err; await page.goto(checkUrl("http://" + raw), { waitUntil, timeout: 20_000 }); }
     }
-    await settle(page, 2500);
+    if (!live) await settle(page, 2500);
   }
   else if (ev.type === "zoom") { e.zoom = Math.max(0.5, Math.min(2, Math.round(ev.level * 100) / 100)); await applyZoom(e); }
-  else if (ev.type === "back") { await page.goBack({ waitUntil: "domcontentloaded", timeout: 15_000 }).catch(() => {}); await quiet(page, 150, 900); }
-  await capture(e);
-  return sessionView(sid, userId, 0);
+  else if (ev.type === "back") { await page.goBack({ waitUntil: live ? "commit" : "domcontentloaded", timeout: 15_000 }).catch(() => {}); await settleIf(150, 900); }
+  e.url = page.url(); pushState(e);
+  if (!live) await capture(e);
+  const v = sessionView(sid, userId, live ? Number.MAX_SAFE_INTEGER : 0);
+  return v;
 }

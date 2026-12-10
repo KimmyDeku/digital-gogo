@@ -6,6 +6,7 @@ import type { Attachment, BrowserSession, Message, MessageMeta, Ref, RunStep, St
 import { trunc } from "@/lib/dates";
 import { logActivity } from "@/lib/server/log";
 import { buildContext } from "./prompt";
+import { warmUp } from "@/lib/browser/engine";
 import { getProvider, ProviderError, type Msg, type Part } from "./provider";
 import { autoFinish, runTool, toolDefs, type AgentEvent, type StepHandle, type ToolCtx } from "./tools";
 
@@ -21,6 +22,8 @@ const MAX_ROUNDS = 14;
 
 export async function runAgent(inp: RunInput): Promise<{ conversationId: string; messageId: string | null }> {
   const { db, userId, emit, signal } = inp;
+  // Start the browser now, while the AI is still thinking, so a first browsing step doesn't wait for it.
+  warmUp();
 
   // 1. Conversation + user message
   let conv: { id: string; project_id: string | null; title: string };

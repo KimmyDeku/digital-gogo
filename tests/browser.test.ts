@@ -64,7 +64,21 @@ document.addEventListener("click", (e) => { document.getElementById("clicked").t
   await eng.userInput(entry.sid, "user-1", { type: "click", x: box!.x + 5, y: box!.y + 5 });
   await eng.userInput(entry.sid, "user-1", { type: "key", key: "End" });
   const after = await eng.userInput(entry.sid, "user-1", { type: "type", text: " please" });
-  ok((await entry.page.inputValue('[name="notes"]')) === "window seat please" && !!after?.shot, "the user can click and type in the session window");
+  ok((await entry.page.inputValue('[name="notes"]')) === "window seat please" && !!after && !!eng.sessionView(entry.sid, "user-1", 0)?.shot, "the user can click and type in the session window");
+  // The window's live feed: the current state and picture at once, then new frames as the page changes.
+  const evs: { type: string }[] = [];
+  const unwatch = eng.watchSession(entry.sid, "user-1", (ev) => evs.push(ev));
+  ok(!!unwatch && evs[0]?.type === "state" && evs.some((x) => x.type === "frame"), "a watching window gets the state and picture straight away");
+  ok(eng.watchSession(entry.sid, "intruder", () => {}) === null, "another user can't watch the session");
+  const before = evs.length; let t1 = Date.now();
+  await eng.userInput(entry.sid, "user-1", { type: "scroll", dy: 300 });
+  const clickMs = Date.now() - t1;
+  await new Promise((r) => setTimeout(r, 400));
+  ok(evs.slice(before).some((x) => x.type === "frame"), "new frames stream in as the page changes");
+  ok(clickMs < 250, `your own input returns at once (${clickMs} ms)`);
+  t1 = Date.now(); await eng.actRead(entry); const stepEvents = evs.slice(before).filter((x) => x.type === "state").length;
+  ok(stepEvents >= 1, "Gogo's steps update the window's status as they happen");
+  unwatch!();
   ok((await eng.userInput(entry.sid, "intruder", { type: "type", text: "x" })) === null, "another user can't send input");
   let goBlocked = false; try { process.env.BROWSER_ALLOW_LOCAL = ""; await eng.userInput(entry.sid, "user-1", { type: "goto", url: "http://192.168.1.1/" }); } catch { goBlocked = true; } finally { process.env.BROWSER_ALLOW_LOCAL = "1"; }
   ok(goBlocked, "the address bar can't open local-network addresses");

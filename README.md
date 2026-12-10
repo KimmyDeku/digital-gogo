@@ -27,6 +27,8 @@ Built with Next.js 16 (App Router, TypeScript), Tailwind CSS 4, Supabase (Postgr
 
 ## Real web browsing
 
+The session window is a live picture of Gogo's browser: Chrome sends a new frame whenever the page changes, so movement is smooth and nothing on the page is paused to take screenshots. Your own clicks, typing and scrolling go straight to the page and show at once. Ads, trackers and videos aren't loaded, so pages open and read faster, and the browser starts in the background while Gogo is still thinking.
+
 Gogo has its own browser. When you ask it to find flights, hotels, prices or anything else on the web, it drives a real browser with Playwright, and the session window in chat shows that browser's screen live: what it's typing, what it clicks, each step in **Plan**. It then reads the actual page and reports what it saw (for example a comparison card of flights and prices), with links to the pages.
 
 - **No install on Windows:** Gogo uses the Microsoft Edge (or Google Chrome) already on your computer. On a Mac or Linux it uses Chrome/Edge if installed; otherwise run `npx playwright install chromium` once.

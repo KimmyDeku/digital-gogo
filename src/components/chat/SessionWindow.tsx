@@ -142,6 +142,7 @@ function LiveWindow({ s }: { s: BrowserSession }) {
   const [focused, setFocused] = useState(false); const [err, setErr] = useState("");
   const [large, setLarge] = useState(false);
   const [showResults, setShowResults] = useState(true);
+  const [ripples, setRipples] = useState<{ id: number; x: number; y: number }[]>([]);
   const zoom = view?.zoom ?? 1;
   const ZOOMS = [0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
   const zoomBy = (d: number) => { const i = ZOOMS.findIndex((z) => z >= zoom - 0.001); const next = ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, (i < 0 ? 4 : i) + d))]; send({ type: "zoom", level: next }); };
@@ -153,20 +154,38 @@ function LiveWindow({ s }: { s: BrowserSession }) {
   // Select the whole address as soon as editing starts, before the next keystroke.
   useLayoutEffect(() => { if (editing) addrRef.current?.select(); }, [editing]);
 
-  const apply = (j: LiveView) => { if (j.shot) { shots.set(s.sid, j.shot); setShot(j.shot); since.current = j.shotAt || since.current; } setView(j); };
+  // New pictures go straight onto the <img> (no re-render of the window per frame); state changes re-render.
+  const showShot = (src: string, at?: number) => {
+    shots.set(s.sid, src); since.current = Math.max(since.current, at || 0);
+    if (imgRef.current) imgRef.current.src = src; else setShot(src);
+  };
+  const apply = (j: LiveView) => { if (j.shot) showShot(j.shot, j.shotAt); const { shot: _x, ...rest } = j; void _x; setView((old) => ({ ...old, ...rest })); };
   useEffect(() => {
-    let dead = false, timer: ReturnType<typeof setTimeout> | null = null, idle = 0;
-    const tick = async () => {
+    let dead = false, timer: ReturnType<typeof setTimeout> | null = null, idle = 0, es: EventSource | null = null, fails = 0;
+    // Fallback: ask for updates now and then (only if the live stream can't connect).
+    const poll = async () => {
       try {
         const r = await fetch(`/api/browser/${s.sid}?since=${since.current}`, { cache: "no-store" });
         const j = (await r.json()) as LiveView; if (dead) return;
         apply(j); if (!r.ok || j.ended) return;
         idle = j.status === "working" || Date.now() < fastUntil.current ? 0 : idle + 1;
       } catch { /* retry */ }
-      if (!dead) timer = setTimeout(tick, idle > 30 ? 3000 : idle > 6 ? 1200 : 300);
+      if (!dead) timer = setTimeout(poll, idle > 30 ? 3000 : idle > 6 ? 1200 : 300);
     };
-    tick();
-    return () => { dead = true; if (timer) clearTimeout(timer); };
+    const connect = () => {
+      if (typeof EventSource === "undefined") return poll();
+      es = new EventSource(`/api/browser/${s.sid}/stream`);
+      es.addEventListener("state", (m) => { fails = 0; try { apply(JSON.parse((m as MessageEvent).data)); } catch { /* skip */ } });
+      es.addEventListener("frame", (m) => { fails = 0; try { const f = JSON.parse((m as MessageEvent).data) as { shot: string; at: number }; showShot(f.shot, f.at); } catch { /* skip */ } });
+      es.addEventListener("end", (m) => {
+        es?.close(); es = null;
+        let missing = false; try { missing = !!JSON.parse((m as MessageEvent).data).missing; } catch { /* no data */ }
+        setView((old) => ({ ...old, ended: true, ...(missing ? { alive: false } : {}) }));
+      });
+      es.onerror = () => { if (!es || dead) return; if (++fails >= 3 || es.readyState === EventSource.CLOSED) { es.close(); es = null; poll(); } };
+    };
+    connect();
+    return () => { dead = true; es?.close(); if (timer) clearTimeout(timer); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.sid]);
 
@@ -177,7 +196,7 @@ function LiveWindow({ s }: { s: BrowserSession }) {
       try {
         const r = await fetch(`/api/browser/${s.sid}/input`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(ev) });
         const j = await r.json(); if (!r.ok) { setErr(j.error || (j.ended ? "This browser session has ended." : "That didn't work.")); if (j.ended) setView((x) => ({ ...x, ended: true })); return; }
-        apply({ ...j, shot: j.shot }); since.current = j.shotAt || since.current;
+        apply(j);
       } catch { setErr("Couldn't reach the browser."); }
     });
   };
@@ -191,6 +210,9 @@ function LiveWindow({ s }: { s: BrowserSession }) {
     const x = (e.clientX - r.left - ox) / scale, y = (e.clientY - r.top) / scale;
     if (x < 0 || x > vw || y < 0 || y > vh) return;
     flush(); send({ type: "click", x: Math.round(x), y: Math.round(y) });
+    // Instant feedback where you clicked, while the page reacts.
+    const vr = viewRef.current?.getBoundingClientRect();
+    if (vr) { const id = Date.now(); setRipples((rs) => [...rs.slice(-3), { id, x: e.clientX - vr.left, y: e.clientY - vr.top }]); setTimeout(() => setRipples((rs) => rs.filter((r) => r.id !== id)), 500); }
     viewRef.current?.focus();
   };
   const onKey = (e: React.KeyboardEvent) => {
@@ -198,12 +220,12 @@ function LiveWindow({ s }: { s: BrowserSession }) {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); flush(); send({ type: "key", key: "SelectAll" }); return; }
     if ((e.ctrlKey || e.metaKey) && (e.key === "=" || e.key === "+" || e.key === "-" || e.key === "0")) { e.preventDefault(); if (e.key === "0") send({ type: "zoom", level: 1 }); else zoomBy(e.key === "-" ? -1 : 1); return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return; // Ctrl+V arrives as a paste event
-    if (e.key.length === 1) { e.preventDefault(); buf.current += e.key; if (bufT.current) clearTimeout(bufT.current); bufT.current = setTimeout(flush, 140); }
+    if (e.key.length === 1) { e.preventDefault(); buf.current += e.key; if (bufT.current) clearTimeout(bufT.current); bufT.current = setTimeout(flush, 50); }
     else if (SPECIAL.has(e.key)) { e.preventDefault(); flush(); send({ type: "key", key: e.key }); }
   };
   const onWheel = (e: React.WheelEvent) => {
     if (view?.ended) return; wheel.current += e.deltaY;
-    if (!wheelT.current) wheelT.current = setTimeout(() => { const dy = wheel.current; wheel.current = 0; wheelT.current = null; if (dy) send({ type: "scroll", dy }); }, 120);
+    if (!wheelT.current) wheelT.current = setTimeout(() => { const dy = wheel.current; wheel.current = 0; wheelT.current = null; if (dy) send({ type: "scroll", dy }); }, 40);
   };
   useEffect(() => { const el = viewRef.current; if (!el) return; const stop = (e: WheelEvent) => e.preventDefault(); el.addEventListener("wheel", stop, { passive: false }); return () => el.removeEventListener("wheel", stop); }, []);
 
@@ -238,8 +260,9 @@ function LiveWindow({ s }: { s: BrowserSession }) {
         onPaste={(e) => { const t = e.clipboardData.getData("text"); if (t) { e.preventDefault(); flush(); send({ type: "type", text: t.slice(0, 500) }); } }}
         onFocus={() => setFocused(true)} onBlur={() => { flush(); setFocused(false); }} aria-label="Gogo's browser. Click to interact, then type.">
         <div className="sess-prog" style={{ width: working ? "70%" : "0", opacity: working ? 1 : 0 }} />
-        {shot ? <img ref={imgRef} className="live-shot" src={shot} alt={view?.title ? `Gogo's browser showing ${view.title}` : "Gogo's browser"} onClick={onClick} draggable={false} />
+        {shot ? <img ref={imgRef} className="live-shot" src={shot} decoding="async" alt={view?.title ? `Gogo's browser showing ${view.title}` : "Gogo's browser"} onClick={onClick} draggable={false} />
           : <div className="sim-start" style={{ opacity: 1 }}><div>{ended ? "This browser session has ended." : <><div className="spin" />Starting the browser…</>}</div></div>}
+        {ripples.map((r) => <span key={r.id} className="click-ripple" style={{ left: r.x, top: r.y }} aria-hidden="true" />)}
         {completed && result && showResults && <ResultPanel s={s} result={result} onHide={() => setShowResults(false)} />}
         {view?.waiting && !working && !ended ? <div className="live-action turn">✋ Your turn: {view.waiting}</div>
           : working ? <div className="live-action"><span className="dot" />{view?.action}</div>
