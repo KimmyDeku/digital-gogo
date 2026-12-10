@@ -39,7 +39,7 @@ const LocalNote = () => (LOCAL_MODE ? <p className="form-ok">Running locally: yo
 
 export function LoginForm() {
   const router = useRouter(); const sp = useSearchParams();
-  const next = sp.get("next") && sp.get("next")!.startsWith("/") && !sp.get("next")!.startsWith("//") ? sp.get("next")! : "/home";
+  const next = sp.get("next") && sp.get("next")!.startsWith("/") && !sp.get("next")!.startsWith("//") ? sp.get("next")! : "/chat";
   const [email, setEmail] = useState(""); const [pw, setPw] = useState("");
   const [err, setErr] = useState(sp.get("error") || ""); const [busy, setBusy] = useState(false);
   return (
@@ -76,14 +76,14 @@ export function SignupForm() {
       e.preventDefault(); setErr("");
       if (pw.length < 8) { setErr("Use at least 8 characters for your password."); return; }
       setBusy(true);
-      const { data, error } = await supabaseBrowser().auth.signUp({ email: email.trim(), password: pw, options: { data: { full_name: name.trim() }, emailRedirectTo: `${origin()}/auth/callback?next=/home` } });
+      const { data, error } = await supabaseBrowser().auth.signUp({ email: email.trim(), password: pw, options: { data: { full_name: name.trim() }, emailRedirectTo: `${origin()}/auth/callback?next=/chat` } });
       if (error) { setErr(nicer(error.message)); setBusy(false); return; }
-      if (data.session) { router.replace("/home"); router.refresh(); } else { setSent(true); setBusy(false); }
+      if (data.session) { router.replace("/chat"); router.refresh(); } else { setSent(true); setBusy(false); }
     }}>
       <h1>Create your account</h1>
       <p className="muted">Gogo keeps track of bills, follow-ups, trips and reminders, and asks before anything is sent, booked or paid.</p>
       <LocalNote />
-      <GoogleButton next="/home" /><Or />
+      <GoogleButton next="/chat" /><Or />
       <Field id="name" label="Your name" value={name} set={setName} auto="name" />
       <Field id="email" label="Email" type="email" value={email} set={setEmail} auto="email" />
       <Field id="password" label="Password" type="password" value={pw} set={setPw} auto="new-password" hint="At least 8 characters." min={8} />

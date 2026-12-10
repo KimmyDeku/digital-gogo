@@ -19,7 +19,7 @@ export async function notify(db: SupabaseClient, userId: string, kind: NotifyKin
   if (p && kind !== "general" && p[`notify_${kind}`] === false) return;
   if (!p || p.notify_in_app) await db.from("notifications").insert({ user_id: userId, title: n.title.slice(0, 200), body: n.body || "", link: n.link || null });
   if (p?.notify_email && email && env.resendKey() && env.emailFrom()) {
-    await sendEmailNotification(email, n.title, `${n.body || ""}\n\nOpen Digital Gogo: ${env.appUrl()}${n.link || "/home"}`).catch((e) => console.error("email notify failed", e));
+    await sendEmailNotification(email, n.title, `${n.body || ""}\n\nOpen Digital Gogo: ${env.appUrl()}${n.link || "/chat"}`).catch((e) => console.error("email notify failed", e));
   }
 }
 export async function sendEmailNotification(to: string, subject: string, text: string) {

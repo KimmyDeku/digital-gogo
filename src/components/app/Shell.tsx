@@ -6,12 +6,13 @@ import { useGogo } from "./store";
 import { OnboardingModal, TaskModal } from "./modals";
 import { Icon } from "@/components/ui/icons";
 import { SessionWindow } from "@/components/chat/SessionWindow";
+import { Recents } from "@/components/chat/Recents";
 import { fmtDate, partsIn, rel } from "@/lib/dates";
 
-const NAV: [string, string, string][] = [["/home", "Home", "home"], ["/chat", "Chat", "chat"], ["/projects", "Projects", "proj"], ["/tasks", "Tasks", "tasks"], ["/activity", "Activity", "act"], ["/settings", "Settings", "set"]];
+const NAV: [string, string, string][] = [["/chat", "Chat", "chat"], ["/projects", "Projects", "proj"], ["/tasks", "Tasks", "tasks"], ["/activity", "Activity", "act"], ["/settings", "Settings", "set"]];
 
 /** Current time, refreshed exactly when the minute changes (and when the tab becomes visible again). */
-function useNow() {
+export function useNow() {
   const [t, setT] = useState(() => Date.now());
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
@@ -91,6 +92,14 @@ export function Shell({ children }: { children: ReactNode }) {
   const g = useGogo(); const path = usePathname();
   const [pop, setPop] = useState<"search" | "menu" | "notif" | null>(null);
   const [collapsed, setCollapsed] = useState(false);
+  const router = useRouter();
+  // Recents: a panel beside the chat on wide screens (open unless you hid it), a drawer on smaller ones.
+  const [wide, setWide] = useState(true); const [recents, setRecents] = useState(true); const [drawer, setDrawer] = useState(false);
+  useEffect(() => { try { setRecents(localStorage.getItem("gogo-recents") !== "closed"); } catch { /* ignore */ } const m = matchMedia("(min-width: 1180px)"); const f = () => setWide(m.matches); f(); m.addEventListener("change", f); return () => m.removeEventListener("change", f); }, []);
+  const showRecents = (open: boolean) => { if (wide) { setRecents(open); try { localStorage.setItem("gogo-recents", open ? "open" : "closed"); } catch { /* ignore */ } } else setDrawer(open); };
+  const toggleRecents = () => { if (!path.startsWith("/chat")) { router.push("/chat"); showRecents(true); return; } showRecents(wide ? !recents : !drawer); };
+  useEffect(() => { const f = () => toggleRecents(); addEventListener("gogo-recents", f); return () => removeEventListener("gogo-recents", f); });
+  useEffect(() => { setDrawer(false); }, [path]);
   useEffect(() => { try { setCollapsed(localStorage.getItem("gogo-nav") === "collapsed"); } catch { /* ignore */ } }, []);
   useEffect(() => { setPop(null); }, [path]);
   useEffect(() => { if (g.loaded && !g.prefs.onboarded) g.openModal(<OnboardingModal />); // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -100,16 +109,17 @@ export function Shell({ children }: { children: ReactNode }) {
   useEffect(() => { if (!pop) return; const f = (e: MouseEvent) => { const t = e.target as HTMLElement; if (!t.closest(".pop") && !t.closest("[data-pop]")) setPop(null); }; addEventListener("mousedown", f); return () => removeEventListener("mousedown", f); }, [pop]);
 
   const chat = path.startsWith("/chat");
+  const convId = path.match(/^\/chat\/([^/?#]+)/)?.[1] || null;
   const pend = g.approvals.filter((a) => a.state === "awaiting").length;
   const unread = g.notifications.filter((n) => !n.read).length;
   const on = (h: string) => path === h || path.startsWith(h + "/");
   const avatar = g.profile.avatar_url;
   return (
-    <div className={chat ? "chat-on" : ""} style={{ height: "100%" }}>
+    <div className={`${chat ? "chat-on" : ""} ${chat && wide && recents ? "recents-on" : ""}`} style={{ height: "100%" }}>
       <Sky />
       <div id="app">
         <header className="topbar">
-          <Link className={`round glass ${pend ? "dot-on" : ""}`} href="/home" aria-label={`Home${pend ? `, ${pend} waiting for you` : ""}`} title="Home"><Icon name="home" /></Link>
+          <button className={`round glass ${pend ? "dot-on" : ""} ${chat && (wide ? recents : drawer) ? "on" : ""}`} onClick={toggleRecents} aria-label={`Recent conversations${pend ? `, ${pend} waiting for you` : ""}`} aria-pressed={chat && (wide ? recents : drawer)} title="Recents"><Icon name="history" /></button>
           <nav className="tabs-top glass" aria-label="Main"><Link href="/chat" className={chat ? "on" : ""}>Chat</Link><Link href="/projects" className={on("/projects") ? "on" : ""}>Projects</Link></nav>
           <div className="top-right">
             <button className="search-pill glass" data-pop onClick={() => setPop(pop === "search" ? null : "search")} aria-label="Search"><Icon name="search" /><span>Search</span></button>
@@ -120,13 +130,15 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         </header>
         <nav className={`side-nav glass ${collapsed ? "collapsed" : ""}`} aria-label="Sections">
-          {NAV.map(([h, l, i]) => <Link key={h} href={h} className={on(h) ? "on" : ""} aria-label={l}><Icon name={i} /><span className="tip">{l}</span>{h === "/home" && pend > 0 && <span style={{ position: "absolute", top: 6, right: 6, width: 8, height: 8, borderRadius: "50%", background: "var(--terra)" }} />}</Link>)}
+          {NAV.map(([h, l, i]) => <Link key={h} href={h} className={on(h) ? "on" : ""} aria-label={l}><Icon name={i} /><span className="tip">{l}</span>{h === "/chat" && pend > 0 && <span style={{ position: "absolute", top: 6, right: 6, width: 8, height: 8, borderRadius: "50%", background: "var(--terra)" }} />}</Link>)}
           <button className="collapse" onClick={() => { const c = !collapsed; setCollapsed(c); try { localStorage.setItem("gogo-nav", c ? "collapsed" : "open"); } catch { /* ignore */ } }} aria-label={collapsed ? "Show navigation" : "Hide navigation"}><Icon name="side" size={18} /></button>
         </nav>
         {chat && <Clock />}
         <main id="main" className={chat ? "chat-main" : ""} style={{ overflow: chat ? "hidden" : "auto" }}>{children}</main>
         <nav className="bottom-tabs glass" aria-label="Sections">{NAV.slice(0, 5).map(([h, l, i]) => <Link key={h} href={h} className={on(h) ? "on" : ""}><Icon name={i} />{l}</Link>)}</nav>
       </div>
+      {chat && wide && recents && <Recents current={convId} onClose={() => showRecents(false)} />}
+      {chat && !wide && drawer && <div className="rec-drawer" role="dialog" aria-label="Recent conversations"><Recents drawer current={convId} onPick={() => setDrawer(false)} onClose={() => setDrawer(false)} /><div className="scrim" onClick={() => setDrawer(false)} /></div>}
       {chat && <SessionWindow />}
       {pop === "search" && <SearchPop onClose={() => setPop(null)} />}
       {(pop === "menu" || pop === "notif") && <AccountMenu onClose={() => setPop(null)} notif={pop === "notif"} />}

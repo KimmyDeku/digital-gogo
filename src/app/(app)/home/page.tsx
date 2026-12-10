@@ -1,3 +1,3 @@
-import { HomeView } from "@/components/views/HomeView";
-export const metadata = { title: "Home · Digital Gogo" };
-export default function Page() { return <HomeView />; }
+import { redirect } from "next/navigation";
+// The old Home page: Gogo now opens straight onto the chat.
+export default function Page() { redirect("/chat"); }

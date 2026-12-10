@@ -16,7 +16,8 @@ Built with Next.js 16 (App Router, TypeScript), Tailwind CSS 4, Supabase (Postgr
 | **Session window** | Website tasks (flights, hotels, shopping, forms) open a session window with a session ID, live-typed fields, Plan / minimise / close and a real link for live results. Emails and messages open a compose window that types the draft and stops before Send. |
 | **Approvals** | Approve / Edit / Reject cards for emails, messages, bookings, purchases, payments, forms. With Gmail or Outlook connected, approving **really sends** the email and then **verifies** it reached the Sent folder ("Confirmed"). Without a connection it is honestly recorded as "Approved · not sent". |
 | **Connected services** | Real OAuth for Gmail, Google Calendar and Outlook (mail + calendar). Tokens are AES-256-GCM encrypted and readable only by the server. Disconnect revokes access. Services without an adapter (WhatsApp, mobile money, prepaid electricity) show a clear disconnected state. |
-| **Home** | Time-aware greeting, large prompt box, suggested prompts, Action Cards generated from real data (approvals waiting, overdue tasks, bills due soon, follow-ups, trips, due routines, real calendar clashes), customisable panels (add, remove, reorder, item count), recent activity. |
+| **Chat (the start page)** | Opens straight onto a new conversation: a greeting for the time of day, suggested prompts, and a short "Needs your attention" list (approvals waiting, due routines, overdue tasks). |
+| **Recents** | Every past conversation, saved and grouped by Today, Yesterday, Previous 7 days, Previous 30 days and then by month. Search, rename and delete from the list. A panel beside the chat on wide screens (hide or show it with the clock button at the top left), a slide-in drawer on smaller screens. |
 | **Projects** | Create, rename, archive, delete; private file uploads (text, CSV, JSON and PDF are read by Gogo); project-scoped conversations that never mix with other projects; milestones; decisions; pending approvals. |
 | **Tasks & routines** | Tasks with due date/time, priority, category, reminders, and recurrence (daily, weekdays, weekly, monthly, custom every N days/weeks/months). Reusable routines with instructions, required inputs, trigger, schedule, permission level, and an explicit on/off confirmation. |
 | **Reminders & schedules** | Delivered in-app (and by email if enabled) by a scheduled job (`/api/cron`) and, while the app is open, by a per-user tick. Due routines run server-side on schedule; anything consequential still waits for approval. |
@@ -178,7 +179,7 @@ src/
   components/
     app/                        store (data + realtime + streaming), Shell, modals
     chat/                       ChatView, Composer, Cards, SessionWindow
-    views/                      Home, Projects, Tasks, Activity, Settings
+    views/                      Projects, Tasks, Activity, Settings
 supabase/migrations/0001_init.sql
 tests/                          rls.test.mjs (PGlite), agent.test.ts (mock model servers)
 ```

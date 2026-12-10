@@ -5,7 +5,7 @@ import { safeReturn } from "@/lib/server/http";
 /** OAuth and email-link (PKCE) sign-in: exchanges the code for a session cookie. */
 export async function GET(req: Request) {
   const url = new URL(req.url); const code = url.searchParams.get("code");
-  const next = safeReturn(url.searchParams.get("next"), "/home");
+  const next = safeReturn(url.searchParams.get("next"), "/chat");
   if (code) {
     const supabase = await supabaseServer();
     const { error } = await supabase.auth.exchangeCodeForSession(code);

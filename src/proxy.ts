@@ -32,14 +32,14 @@ export async function proxy(request: NextRequest) {
   if (!signedIn && !isPublic) {
     if (path.startsWith("/api/")) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
     const to = new URL("/login", request.url);
-    if (path !== "/" && path !== "/home") to.searchParams.set("next", path + request.nextUrl.search);
+    if (path !== "/" && path !== "/home" && path !== "/chat") to.searchParams.set("next", path + request.nextUrl.search);
     return NextResponse.redirect(to);
   }
   if (LOCAL_MODE && path === "/login" && request.nextUrl.searchParams.has("expired")) {
     response.cookies.delete(SESSION_COOKIE); // stale session (e.g. local data was reset)
     return response;
   }
-  if (signedIn && (path === "/login" || path === "/signup")) return NextResponse.redirect(new URL("/home", request.url));
+  if (signedIn && (path === "/login" || path === "/signup")) return NextResponse.redirect(new URL("/chat", request.url));
   return response;
 }
 

@@ -1,4 +1,5 @@
 const P: Record<string, string> = {
+  history: '<path d="M3 12a9 9 0 103-6.7"/><path d="M3 4v4h4"/><path d="M12 8v4l3 2"/>',
   home: '<path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/>',
   chat: '<path d="M4 5h16v11H9l-5 4z"/>',
   proj: '<path d="M3 7h7l2 2h9v10H3z"/>',

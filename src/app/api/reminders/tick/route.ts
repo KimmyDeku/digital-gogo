@@ -13,7 +13,7 @@ export async function POST() {
   const sent = await processReminders(supabase, { userId: user.id, emailOf: async () => user.email ?? null });
   for (const a of await dueAutomations(supabase, user.id)) {
     await supabase.from("automations").update({ due_noted_at: new Date().toISOString() }).eq("id", a.id);
-    await notify(supabase, user.id, "scheduled", { title: `“${a.name}” is ready to run`, body: "Open Home to run it", link: "/home" }, user.email);
+    await notify(supabase, user.id, "scheduled", { title: `“${a.name}” is ready to run`, body: "Open Tasks to run it", link: "/tasks" }, user.email);
   }
   return NextResponse.json({ sent });
 }

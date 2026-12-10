@@ -7,7 +7,8 @@ import { Icon, Mark } from "@/components/ui/icons";
 import { Dots } from "@/components/ui/bits";
 import { Modal, useConfirm } from "@/components/ui/Modal";
 import { md, splitCards } from "@/lib/markdown";
-import { fmtDate, startOfDayIn } from "@/lib/dates";
+import { fmtDate, partsIn, rel, startOfDayIn } from "@/lib/dates";
+import { useNow } from "@/components/app/Shell";
 import { SERVICES } from "@/lib/services";
 import type { BrowserSession, Message, MessageMeta, Ref, RunStep } from "@/lib/types";
 import { RefCard, RichCard, RunCard, SessionCard } from "./Cards";
@@ -20,7 +21,7 @@ export function ChatView({ convId }: { convId: string | null }) {
   const conv = convId ? g.conversations.find((c) => c.id === convId) : null;
   const msgs = useMemo(() => (convId ? g.messages[convId] : []) || [], [g.messages, convId]);
   const [loading, setLoading] = useState(!!convId);
-  const [drawer, setDrawer] = useState(false); const [seed, setSeed] = useState("");
+  const [seed, setSeed] = useState("");
   const thread = useRef<HTMLDivElement>(null); const [far, setFar] = useState(false);
   const live = g.run && (g.run.convId === convId || (!convId && !g.run.convId)) ? g.run : null;
   const projectId = conv?.project_id ?? sp.get("project");
@@ -67,7 +68,7 @@ export function ChatView({ convId }: { convId: string | null }) {
   return (
     <div className={`chatwrap ${sessMode}`}>
       <div className="chat-title glass">
-        <button className="icon-btn" onClick={() => setDrawer(true)} aria-label="Conversations"><Icon name="list" /></button>
+        <button className="icon-btn" onClick={() => dispatchEvent(new Event("gogo-recents"))} aria-label="Recent conversations" title="Recents"><Icon name="history" /></button>
         <span>{conv ? conv.title : "New conversation"}</span>
         {conv && <>
           <button className="icon-btn" aria-label="Rename conversation" onClick={() => g.openModal(<Modal title="Rename conversation" submit="Save" onSubmit={async (fd) => { const t = String(fd.get("t") || "").trim(); if (!t) return false; await g.update("conversations", conv.id, { title: t.slice(0, 120) }); }}><div className="field"><label htmlFor="m-ct">Title</label><input className="input" id="m-ct" name="t" defaultValue={conv.title} required /></div></Modal>)}><Icon name="edit" /></button>
@@ -80,9 +81,12 @@ export function ChatView({ convId }: { convId: string | null }) {
         <div className="thread-inner">
           {convId && !conv && g.loaded && !live && <div className="bubble">This conversation isn’t here. It may have been deleted. <Link href="/chat">Start a new one</Link>.</div>}
           {!convId && !live && (
-            <div className="empty-chat"><Mark size={44} /><h3>What can Gogo take care of?</h3>
+            <div className="empty-chat"><Mark size={44} /><Greeting />
               <p className="small" style={{ maxWidth: "40ch", margin: "0 auto 14px" }}>Ask a question or hand over something that needs doing. Gogo shows its work and asks before anything is sent, booked or paid.</p>
-              <div className="chips" style={{ justifyContent: "center" }}>{SUGGEST.map((q) => <button key={q} className="chip glass" onClick={() => setSeed(q + " ")}>{q}</button>)}</div></div>
+              <div className="chips" style={{ justifyContent: "center" }}>{SUGGEST.map((q) => <button key={q} className="chip glass" onClick={() => setSeed(q + " ")}>{q}</button>)}</div>
+              <Attention onAsk={(q) => send(q, [])} />
+              {(g.integrations?.ai || g.integrations?.local) && <p className="mode-note">{g.integrations.ai ? <>Preview mode: no AI key is set, so replies are scripted examples. </> : null}{g.integrations.local ? <>Local mode: your data is saved on this computer.</> : null}</p>}
+            </div>
           )}
           {conv?.project_id && <Link className="ctx-chip glass" href={`/projects/${conv.project_id}`}><Icon name="proj" size={15} /> {g.projects.find((p) => p.id === conv.project_id)?.name || "Project"} · project conversation</Link>}
           {loading && !shown.length && <div className="thinking" style={{ justifyContent: "center" }}><Dots /> Loading conversation</div>}
@@ -100,7 +104,6 @@ export function ChatView({ convId }: { convId: string | null }) {
         <button className={`jump glass ${far ? "show" : ""}`} onClick={() => thread.current?.scrollTo({ top: thread.current.scrollHeight, behavior: "smooth" })} aria-label="Jump to latest"><Icon name="down" /></button>
         <Composer placeholder="Message Gogo" onSend={send} initial={seed} autoFocus={!convId} />
       </div>
-      {drawer && <ConvDrawer onClose={() => setDrawer(false)} current={convId} />}
     </div>
   );
 }
@@ -133,19 +136,29 @@ function AiMsg({ meta, text, live, convId, projectId, active, onContinueWithout 
   );
 }
 
-function ConvDrawer({ onClose, current }: { onClose: () => void; current: string | null }) {
-  const g = useGogo(); const [q, setQ] = useState("");
-  const list = g.conversations.filter((c) => !q || c.title.toLowerCase().includes(q.toLowerCase())).sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+/** "Good evening, Kimberly." Worked out in the browser from this device's clock, so it's always right. */
+function Greeting() {
+  const g = useGogo(); const now = useNow();
+  const [mounted, setMounted] = useState(false); useEffect(() => setMounted(true), []);
+  const name = g.prefs.preferred_name || (g.profile.full_name || "").split(" ")[0];
+  if (!mounted) return <h3>What can Gogo take care of?</h3>;
+  const h = partsIn(g.fmt.timezone, now).h;
+  const greet = h >= 5 && h < 12 ? "Good morning" : h >= 12 && h < 17 ? "Good afternoon" : "Good evening";
+  return <h3>{greet}{name ? `, ${name}` : ""}. What can Gogo take care of?</h3>;
+}
+
+/** The few things waiting on the user (approvals, due routines, overdue tasks), shown on the new-chat page. */
+function Attention({ onAsk }: { onAsk: (q: string) => void }) {
+  const g = useGogo(); const router = useRouter(); const now = Date.now();
+  const items: { key: string; text: string; act: string; run: () => void }[] = [];
+  g.approvals.filter((a) => a.state === "awaiting").slice(0, 3).forEach((a) => items.push({ key: "a" + a.id, text: `“${a.title}” is waiting for your approval`, act: "Review", run: () => router.push(a.conversation_id ? `/chat/${a.conversation_id}` : "/activity") }));
+  g.automations.filter((a) => a.active && a.trigger === "schedule" && a.next_run_at && Date.parse(a.next_run_at) <= now).slice(0, 2).forEach((a) => items.push({ key: "r" + a.id, text: `Your routine “${a.name}” is due`, act: "Run now", run: () => g.send({ convId: null, text: "", automationId: a.id }) }));
+  g.tasks.filter((t) => t.status !== "done" && t.due_at && Date.parse(t.due_at) < now).sort((a, b) => Date.parse(a.due_at!) - Date.parse(b.due_at!)).slice(0, 3).forEach((t) => items.push({ key: "t" + t.id, text: `“${t.title}” was due ${rel(t.due_at, g.fmt)}`, act: "Help me", run: () => onAsk(`Help me deal with this overdue task: ${t.title}`) }));
+  if (!items.length) return null;
   return (
-    <div className="conv-drawer" role="dialog" aria-label="Conversations">
-      <div className="panel-d">
-        <Link className="btn primary wide" href="/chat" onClick={onClose}><Icon name="plus" /> New conversation</Link>
-        <input className="input" style={{ margin: "12px 0" }} placeholder="Search conversations" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search conversations" />
-        <div className="convlist-items">{list.length ? list.map((c) => (
-          <Link key={c.id} href={`/chat/${c.id}`} onClick={onClose} className={`sres ${c.id === current ? "on" : ""}`}><Icon name="chat" /><div className="grow"><b>{c.title}</b><small>{c.project_id ? (g.projects.find((p) => p.id === c.project_id)?.name || "Project") + " · " : ""}{fmtDate(c.updated_at, g.fmt, { day: "numeric", month: "short" })}</small></div></Link>
-        )) : <div className="empty-mini">No conversations yet.</div>}</div>
-      </div>
-      <div className="scrim" onClick={onClose} />
+    <div className="attn-mini glass" aria-label="Needs your attention">
+      <h4>Needs your attention</h4>
+      {items.slice(0, 5).map((x) => <div key={x.key} className="attn-row"><span className="grow">{x.text}</span><button className="btn sm" onClick={x.run}>{x.act}</button></div>)}
     </div>
   );
 }
