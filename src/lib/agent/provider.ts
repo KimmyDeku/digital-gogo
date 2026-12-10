@@ -16,7 +16,7 @@ export interface TurnArgs { system: string; messages: Msg[]; tools: ToolDef[]; s
 export interface ModelProvider { name: string; model: string; turn(a: TurnArgs): Promise<TurnResult> }
 
 export class ProviderError extends Error {
-  constructor(message: string, public retryable: boolean, public userMessage: string) { super(message); }
+  constructor(message: string, public retryable: boolean, public userMessage: string, public retryAfterMs?: number) { super(message); }
 }
 
 // ---------- Anthropic ----------
@@ -59,7 +59,8 @@ class OpenAICompatProvider implements ModelProvider {
       const content = m.parts.filter((p) => p.type === "text" || p.type === "image").map((p) =>
         p.type === "text" ? { type: "text", text: p.text } : { type: "image_url", image_url: { url: `data:${(p as { mediaType: string }).mediaType};base64,${(p as { data: string }).data}` } });
       if (m.role === "assistant") out.push({ role: "assistant", content: content.map((c) => (c as { text?: string }).text || "").join("") || null, ...(calls.length ? { tool_calls: calls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: JSON.stringify(c.input ?? {}) } })) } : {}) });
-      else if (content.length) out.push({ role: "user", content });
+      // Text-only turns are sent as a plain string: many OpenAI-compatible services (e.g. Groq) reject content arrays for non-vision models.
+      else if (content.length) out.push({ role: "user", content: content.every((c) => c.type === "text") ? content.map((c) => (c as { text: string }).text).join("\n\n") : content });
     }
     let r: Response;
     try {
@@ -68,7 +69,23 @@ class OpenAICompatProvider implements ModelProvider {
         body: JSON.stringify({ model: this.model, stream: true, max_tokens: 4096, messages: out, tools: tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.schema } })) }),
       });
     } catch (e) { throw normalize(e); }
-    if (!r.ok || !r.body) throw new ProviderError(`HTTP ${r.status}`, r.status === 429 || r.status >= 500, r.status === 429 ? "The AI service is busy. Try again in a moment." : "The AI service returned an error.");
+    if (!r.ok || !r.body) {
+      const raw = await r.text().catch(() => "");
+      let detail = raw; try { const j = JSON.parse(raw); detail = j.error?.message || j.message || raw; } catch { /* not JSON */ }
+      detail = String(detail).replace(/\s+/g, " ").slice(0, 300);
+      console.error(`[gogo] model provider error: HTTP ${r.status} from ${env.openaiBase()} (model ${this.model}): ${detail}`);
+      const msg =
+        r.status === 401 || r.status === 403 ? "The AI service rejected the API key. Check OPENAI_API_KEY in .env.local." :
+        r.status === 404 || /model.*(not exist|not found|decommissioned)|does not exist/i.test(detail) ? `The AI service doesn't recognise the model “${this.model}”. Change OPENAI_MODEL in .env.local to one it offers.` :
+        r.status === 413 || /too large|tokens per minute|context length/i.test(detail) ? "The request was too large for this model or plan. Try a model with higher limits, or start a new conversation." :
+        r.status === 429 ? "The AI service is busy or you've hit your plan's rate limit. Wait a minute and try again." :
+        /tool|function/i.test(detail) ? `This model had trouble using Gogo's tools. Try another model that supports tool use. (${detail.slice(0, 160)})` :
+        `The AI service returned an error (${r.status}): ${detail.slice(0, 200) || "no details"}`;
+      // Rate limits (e.g. Groq's free tier) say how long to wait: "try again in 7.5s" or a retry-after header.
+      const m = detail.match(/try again in\s*(?:(\d+)m)?([\d.]+)(ms|s)/i); const ra = Number(r.headers.get("retry-after"));
+      const wait = m ? (Number(m[1] || 0) * 60_000 + Number(m[2]) * (m[3] === "ms" ? 1 : 1000)) + 500 : ra ? ra * 1000 + 300 : undefined;
+      throw new ProviderError(`HTTP ${r.status}: ${detail}`, r.status === 429 || r.status >= 500, msg, wait);
+    }
     let text = ""; let finish = ""; const calls: { id: string; name: string; args: string }[] = [];
     const reader = r.body.getReader(); const dec = new TextDecoder(); let buf = "";
     for (;;) {

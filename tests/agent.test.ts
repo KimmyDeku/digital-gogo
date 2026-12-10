@@ -2,6 +2,8 @@
 // Run: npm run test:agent
 // Drives runAgent with mock model servers and an in-memory DB stand-in.
 import http from "node:http";
+// These scenarios cover the preview session window used when no browser is available.
+process.env.BROWSING = "off";
 
 const calls: { table: string; op: string; payload?: unknown }[] = [];
 function mockDb() {
@@ -40,6 +42,9 @@ function openaiServer(port: number) {
   return http.createServer((req, res) => {
     let body = ""; req.on("data", (c) => (body += c)); req.on("end", () => {
       const j = JSON.parse(body); n++;
+      if (j.model === "bad-model") { res.writeHead(404, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: { message: "The model `bad-model` does not exist" } })); return; }
+      // Like Groq: text-only user turns must be plain strings.
+      if (j.messages.some((m: { role: string; content: unknown }) => m.role === "user" && typeof m.content !== "string")) { res.writeHead(400, { "Content-Type": "application/json" }); res.end(JSON.stringify({ error: { message: "messages.1.content must be a string" } })); return; }
       res.writeHead(200, { "Content-Type": "text/event-stream" });
       const send = (o: unknown) => res.write(`data: ${JSON.stringify(o)}\n\n`);
       if (n === 1) {
@@ -119,6 +124,10 @@ async function scenario(name: string, env: Record<string, string>, check: (ev: {
     const steps = ev.filter((e) => e.t === "step").map((e) => (e.step as { label: string }).label);
     ok(steps.some((l) => l.startsWith("Opening browser session")), "execution trace records the step");
     ok(calls.some((c) => c.table === "activity_logs" && (c.payload as { status: string }).status === "drafted"), "activity logged as drafted (not completed)");
+  });
+  await scenario("hello", { AI_PROVIDER: "openai", OPENAI_API_KEY: "x", OPENAI_MODEL: "bad-model", OPENAI_BASE_URL: "http://127.0.0.1:4011/v1" }, (ev) => {
+    const e = ev.find((x) => x.t === "error") as { message: string } | undefined;
+    ok(!!e && /doesn.t recognise the model/.test(e.message), "provider errors explain the cause (unknown model)");
   });
   // Validation: bad input is rejected before any tool runs.
   const { runTool } = await import("@/lib/agent/tools");

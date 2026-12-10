@@ -11,6 +11,7 @@ import { logActivity, notify } from "@/lib/server/log";
 import { convert } from "@/lib/server/fx";
 import { searchAvailable, webSearch } from "@/lib/server/search";
 import { listEvents, searchEmail } from "@/lib/integrations/adapters";
+import { actClick, actFill, actOpen, actPress, actRead, actSearch, actType, browserAvailable, ensureSession } from "@/lib/browser/engine";
 import type { ToolDef } from "./provider";
 
 export type AgentEvent =
@@ -32,7 +33,7 @@ export interface ToolCtx {
   refs: Ref[]; sessions: BrowserSession[]; sources: { title: string; url: string }[];
 }
 interface Tool<S extends z.ZodType> {
-  name: string; description: string; input: S;
+  name: string; description: string; input: S; timeoutMs?: number;
   available?(ctx: ToolCtx): boolean;
   execute(i: z.infer<S>, ctx: ToolCtx): Promise<unknown>;
 }
@@ -205,6 +206,7 @@ export const TOOLS = [
       url: z.string().max(2000).optional().describe("Real https link: Google Flights https://www.google.com/travel/flights?q=<encoded>, hotels https://www.google.com/travel/hotels?q=<encoded>, else https://www.google.com/search?q=<encoded>"),
       fields: z.array(z.object({ label: z.string().max(30), value: z.string().max(120) })).min(1).max(6),
     }),
+    available: () => !browserAvailable(),
     async execute(i, ctx) {
       let url = "";
       try { const u = new URL(i.url || ""); if (u.protocol === "https:") url = u.toString(); } catch { /* fall back */ }
@@ -276,7 +278,80 @@ export const TOOLS = [
       return r.map((e) => ({ ...e, start_local: fmtFull(e.start, fmt(ctx.prefs)), end_local: fmtFull(e.end, fmt(ctx.prefs)) }));
     },
   }),
+
+  // ---------- real browsing (Playwright) ----------
+  tool({
+    name: "browser_search", timeoutMs: 75_000,
+    description: "Search the live web in Gogo's own browser (the user watches it in the session window). Returns result titles, links and snippets.",
+    input: z.object({ query: z.string().min(2).max(200) }),
+    available: () => browserAvailable(),
+    async execute(i, ctx) { return browse(ctx, `Searching the web: ${trunc(i.query, 50)}`, (e) => actSearch(e, i.query), (r) => { (r as { results: { title: string; url: string }[] }).results.forEach((x) => { if (!ctx.sources.some((s) => s.url === x.url)) ctx.sources.push({ title: x.title, url: x.url }); }); ctx.emit({ t: "sources", sources: ctx.sources }); }); },
+  }),
+  tool({
+    name: "browser_open", timeoutMs: 75_000,
+    description: "Open a web page in Gogo's browser and read it. Returns the page text and its clickable controls and fields. For flights use https://www.google.com/travel/flights?q=<URL-encoded natural-language search>; for hotels https://www.google.com/travel/hotels?q=<encoded>.",
+    input: z.object({ url: z.string().min(4).max(2000) }),
+    available: () => browserAvailable(),
+    async execute(i, ctx) { return browse(ctx, `Opening ${trunc(i.url.replace(/^https?:\/\//, "").split(/[/?#]/)[0], 40)}`, (e) => actOpen(e, i.url), (r) => { const p = r as { url: string; title: string }; if (p.url && !ctx.sources.some((s) => s.url === p.url)) { ctx.sources.push({ title: p.title || p.url, url: p.url }); ctx.emit({ t: "sources", sources: ctx.sources }); } }); },
+  }),
+  tool({
+    name: "browser_type", timeoutMs: 75_000,
+    description: "Type into a field on the current page (found by its label, placeholder or name, as listed by browser_open/browser_read). submit=true presses Enter afterwards. Never use for passwords or payment details.",
+    input: z.object({ field: z.string().max(80), text: z.string().min(1).max(300), submit: z.boolean().optional() }),
+    available: () => browserAvailable(),
+    async execute(i, ctx) { return browse(ctx, `Typing “${trunc(i.text, 30)}” into ${trunc(i.field, 30) || "the page"}`, (e) => actType(e, i.field, i.text, !!i.submit)); },
+  }),
+  tool({
+    name: "browser_fill", timeoutMs: 90_000,
+    description: "Fill several fields of a form in ONE step (faster than browser_type for each), e.g. [{field:'Where from?',text:'Harare'},{field:'Where to?',text:'Tokyo'},{field:'Departure',text:'Dec 16'}]. Autocomplete suggestions are picked automatically. submit=true presses Enter at the end.",
+    input: z.object({ fields: z.array(z.object({ field: z.string().min(1).max(80), text: z.string().min(1).max(300) })).min(1).max(10), submit: z.boolean().optional() }),
+    available: () => browserAvailable(),
+    async execute(i, ctx) { return browse(ctx, `Filling in ${trunc(i.fields.map((f) => f.field).join(", "), 50)}`, (e) => actFill(e, i.fields, !!i.submit)); },
+  }),
+  tool({
+    name: "browser_press", timeoutMs: 45_000,
+    description: "Press a key on the current page (Enter, Tab, Escape, ArrowDown, ArrowUp, Backspace, PageDown, Space) or 'Back' to go to the previous page.",
+    input: z.object({ key: z.enum(["Enter", "Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Space", "Back"]) }),
+    available: () => browserAvailable(),
+    async execute(i, ctx) { return browse(ctx, i.key === "Back" ? "Going back" : `Pressing ${i.key}`, (e) => actPress(e, i.key)); },
+  }),
+  tool({
+    name: "browser_click", timeoutMs: 75_000,
+    description: "Click a button, link, tab or option on the current page by its visible text. Never clicks payment or final booking buttons.",
+    input: z.object({ target: z.string().min(1).max(120) }),
+    available: () => browserAvailable(),
+    async execute(i, ctx) { return browse(ctx, `Clicking “${trunc(i.target, 40)}”`, (e) => actClick(e, i.target)); },
+  }),
+  tool({
+    name: "browser_read", timeoutMs: 60_000,
+    description: "Read the current page again. focus = words to look for (e.g. 'price USD depart') to get just those parts; scroll = 'down' | 'up' | 'top' to move first.",
+    input: z.object({ focus: z.string().max(100).optional(), scroll: z.enum(["down", "up", "top"]).optional() }),
+    available: () => browserAvailable(),
+    async execute(i, ctx) { return browse(ctx, i.scroll ? `Scrolling ${i.scroll}` : "Reading the page", (e) => actRead(e, i.focus, i.scroll)); },
+  }),
 ];
+
+type Entry = Awaited<ReturnType<typeof ensureSession>>["entry"];
+/** Runs a browser action in this conversation's session, opening the live window the first time. */
+async function browse(ctx: ToolCtx, label: string, fn: (e: Entry) => Promise<unknown>, after?: (r: unknown) => void) {
+  const s = ctx.step(label);
+  let entry: Entry;
+  try { ({ entry } = await ensureSession(ctx.userId, ctx.conv.id, { timezone: ctx.prefs.timezone })); }
+  catch (e) { s.done("failed", (e as Error).message); throw e; }
+  let session = ctx.sessions.find((x) => x.sid === entry.sid);
+  if (!session) { session = { sid: entry.sid, kind: "live", title: label, url: entry.url === "about:blank" ? "" : entry.url, fields: [] }; ctx.sessions.push(session); ctx.emit({ t: "session", session: { ...session } }); }
+  try {
+    const r = await fn(entry);
+    const page = r as { url?: string; title?: string };
+    if (page.url) { session.url = page.url; session.title = page.title || session.title; }
+    after?.(r); s.done("completed", page.title ? trunc(page.title, 70) : undefined);
+    return r;
+  } catch (e) {
+    const msg = (e as Error).message.split("\n")[0];
+    s.done(/doesn.t press|won.t type|only browses/i.test(msg) ? "blocked" : "failed", trunc(msg, 120));
+    throw new Error(msg);
+  }
+}
 
 async function ownProject(ctx: ToolCtx, id?: string) {
   if (!id) return null;
@@ -302,7 +377,7 @@ export async function runTool(name: string, input: unknown, ctx: ToolCtx): Promi
   try {
     const out = await Promise.race([
       t.execute(parsed.data, ctx),
-      new Promise((_, rej) => setTimeout(() => rej(new Error("The tool took too long and was stopped")), 30_000)),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("The tool took too long and was stopped")), t.timeoutMs || 30_000)),
     ]);
     return { content: JSON.stringify(out ?? { ok: true }).slice(0, 60_000), isError: false };
   } catch (e) {

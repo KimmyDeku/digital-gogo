@@ -24,7 +24,7 @@ export interface LiveRun {
 }
 export interface SessView { session: BrowserSession; animate: boolean; min: boolean; plan: boolean; convId: string | null }
 export interface OutAttachment { name: string; kind: "image" | "text" | "pdf" | "file"; mediaType?: string; data?: string; text?: string }
-export interface Integrations { local: boolean; google: string | null; microsoft: string | null; webSearch: boolean; emailNotifications: boolean; ai: string | null }
+export interface Integrations { local: boolean; browser: string | null; google: string | null; microsoft: string | null; webSearch: boolean; emailNotifications: boolean; ai: string | null }
 
 interface Store extends Tables {
   userId: string; email: string; profile: Profile; prefs: Prefs; fmt: Fmt; loaded: boolean; integrations: Integrations | null;

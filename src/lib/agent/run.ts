@@ -17,7 +17,7 @@ export interface RunInput {
   trigger?: "chat" | "automation"; signal: AbortSignal; emit: (e: AgentEvent) => void;
 }
 
-const MAX_ROUNDS = 8;
+const MAX_ROUNDS = 14;
 
 export async function runAgent(inp: RunInput): Promise<{ conversationId: string; messageId: string | null }> {
   const { db, userId, emit, signal } = inp;
@@ -102,6 +102,8 @@ export async function runAgent(inp: RunInput): Promise<{ conversationId: string;
     // 4. Plan / select tools / execute, round by round
     for (let round = 0; round < MAX_ROUNDS; round++) {
       if (signal.aborted) { stopped = true; break; }
+      // Keep the request small: older tool results (e.g. pages already read) are shortened.
+      for (let i = 0; i < convo.length - 1; i++) for (const p of convo[i].parts) if (p.type === "tool_result" && p.content.length > 900) p.content = p.content.slice(0, 900) + " …(shortened)";
       let roundText = "";
       let result;
       for (let attempt = 0; ; attempt++) {
@@ -111,7 +113,7 @@ export async function runAgent(inp: RunInput): Promise<{ conversationId: string;
         } catch (e) {
           const pe = e instanceof ProviderError ? e : new ProviderError(String(e), false, "Something went wrong.");
           if (pe.message === "aborted" || signal.aborted) { stopped = true; break; }
-          if (pe.retryable && !roundText && attempt < 2) { await new Promise((r) => setTimeout(r, 1500 * (attempt + 1))); continue; }
+          if (pe.retryable && !roundText && attempt < 3) { await new Promise((r) => setTimeout(r, Math.min(pe.retryAfterMs ?? 1500 * (attempt + 1), 25_000))); continue; }
           throw pe;
         }
       }

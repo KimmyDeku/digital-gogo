@@ -25,9 +25,22 @@ Built with Next.js 16 (App Router, TypeScript), Tailwind CSS 4, Supabase (Postgr
 | **African context** | Currencies USD, ZAR, ZiG, BWP, KES, NGN, GHS, GBP, EUR, AED; African time zones and countries; live exchange rates from open.er-api.com with timestamps (ZiG is looked up as ZWG). Integrations are modular adapters so local providers can be added. |
 | **Design** | Hark-inspired: live time-of-day sky, frosted glass, floating Chat/Projects tabs, big clock in chat, collapsible side navigation, mobile bottom tabs, light and dark themes, the Digital Gogo palette and a restrained Great Zimbabwe chevron motif. |
 
+## Real web browsing
+
+Gogo has its own browser. When you ask it to find flights, hotels, prices or anything else on the web, it drives a real browser with Playwright, and the session window in chat shows that browser's screen live: what it's typing, what it clicks, each step in **Plan**. It then reads the actual page and reports what it saw (for example a comparison card of flights and prices), with links to the pages.
+
+- **No install on Windows:** Gogo uses the Microsoft Edge (or Google Chrome) already on your computer. On a Mac or Linux it uses Chrome/Edge if installed; otherwise run `npx playwright install chromium` once.
+- **Safety:** each conversation gets a private browser with no logins or saved cookies. Gogo refuses to type passwords, card numbers or other secrets, never presses pay / buy / final booking buttons, and won't open addresses on your own computer or local network. When you want to book or buy, it prepares an approval with the option, price and link, and you complete the payment yourself. Text on web pages is treated as data, never as instructions.
+- **It does the task itself:** "open YouTube", "search for…", "fill in this form with…", "click…": Gogo does it straight away in its browser. It fills whole forms in one step (including pop-up fields like Google Flights' "Where from?", picking the suggestion), presses keys, goes back, and reads results.
+- **Fast:** it moves on as soon as a page stops changing instead of waiting for every network request, so most steps take well under a second. The window refreshes about three times a second while Gogo works.
+- **You can use the window too:** click on the page to click it, type to type into it (paste works), scroll with the mouse wheel, press `Ctrl + A` to select inside the page, use **Back**, or type an address or search words into the address bar. Handy for passwords, CAPTCHAs or paying, which Gogo leaves to you.
+- **Watch it in a real window (optional):** add `BROWSER_SHOW=1` to `.env.local` to see the browser on your screen too.
+- **Turn it off:** `BROWSING=off`. Some sites block automated browsers or show CAPTCHAs; Gogo says so and tries another source.
+- Browsing needs a server that can run a browser (your own computer, a VM, Render, Railway…). Serverless hosts such as Vercel can't; there Gogo falls back to the preview window with a live-search link.
+
 ## Honest limits (by design)
 
-- **The browser session window is a preview.** Gogo does not drive a live browser. It shows exactly what it set up from your request and gives you a real link (e.g. Google Flights with your route and dates). The window is labelled "Preview" and never shows invented prices or results. To make it real, connect a headless-browser service and stream real screenshots into the same window (see `components/chat/SessionWindow.tsx`).
+- **Gogo finds and compares, you pay.** It browses for real but stops before payment or final booking, by design.
 - **Bookings, purchases and payments can't be executed** until a provider adapter exists. Approving one records your decision and creates a task for you to complete it.
 - **WhatsApp, mobile money and prepaid electricity** have no adapters yet, so they always show "Not connected". See *Adding a service adapter* below.
 - **Live web research** needs a `TAVILY_API_KEY`. Without it, Gogo answers from its own knowledge and labels research "not live-checked".

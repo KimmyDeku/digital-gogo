@@ -60,6 +60,7 @@ export class PreviewProvider implements ModelProvider {
       try { j = JSON.parse(r.content); } catch { /* text */ }
       if (r.isError) return say(`That didn’t work: ${j.error || "the tool failed"}.`);
       if (tool === "create_task") return say(`Done. I’ve added it to your tasks${j.due ? ` for ${j.due}` : ""}, with a reminder. You’ll find it on Home and in Tasks.`);
+      if (tool === "browser_open") return say(`I’ve opened it in my browser (session window above). ${j.title ? `The page is “${j.title}”. ` : ""}Add an AI key so I can read the results and compare them for you.`);
       if (tool === "open_browser_session") return say(`I’ve set that up in session ${j.session_id}. Live prices weren’t checked here, so tap **Open live search** to see real options. Nothing has been booked.`);
       if (tool === "request_connection") return say("To do this I’d need access to that account. Connect it, or I can write a draft for you to send yourself.");
       if (tool === "request_approval") return say("It’s ready for your approval below. Nothing has been sent.");
@@ -93,6 +94,7 @@ export class PreviewProvider implements ModelProvider {
       const from = place(recent, "from"), to = place(recent, "to"), all = dates(recent);
       if (!all.length || !to) return say(`${to ? `${to}${from ? ` from ${from}` : ""}, lovely.` : "Happy to help."} ${to ? "" : "Where are you flying to, and from where? "}When do you want to fly out, and is it a round trip? I’ll plan on one adult in economy unless you tell me otherwise.`);
       const ret = all[1] || ""; const q = `Flights from ${from || "my city"} to ${to} on ${all[0]}${ret ? ` returning ${ret}` : ""} economy 1 adult`;
+      if (has("browser_open")) return call("browser_open", { url: `https://www.google.com/travel/flights?q=${encodeURIComponent(q)}` });
       return call("open_browser_session", { kind: "flights", title: `${from || "?"} → ${to} · ${all[0]}${ret ? `–${ret}` : ""} · 1 adult economy`, url: `https://www.google.com/travel/flights?q=${encodeURIComponent(q)}`,
         fields: [{ label: "From", value: from || "Your city" }, { label: "To", value: to }, { label: "Depart", value: all[0] }, { label: "Return", value: ret || "One way" }, { label: "Passengers", value: "1 adult" }, { label: "Class", value: "Economy" }] });
     }
@@ -100,6 +102,7 @@ export class PreviewProvider implements ModelProvider {
       const where = place(latest, "in") || place(latest, "to") || place(latest, "near");
       if (!where) return say("Where would you like to stay, and on which dates?");
       const d = dates(latest); const q = `Hotels in ${where}${d[0] ? ` from ${d[0]}` : ""}${d[1] ? ` to ${d[1]}` : ""}`;
+      if (has("browser_open")) return call("browser_open", { url: `https://www.google.com/travel/hotels?q=${encodeURIComponent(q)}` });
       return call("open_browser_session", { kind: "hotels", title: `Stays in ${where}`, url: `https://www.google.com/travel/hotels?q=${encodeURIComponent(q)}`,
         fields: [{ label: "Destination", value: where }, { label: "Check in", value: d[0] || "Flexible" }, { label: "Check out", value: d[1] || "Flexible" }, { label: "Guests", value: "2 adults" }] });
     }

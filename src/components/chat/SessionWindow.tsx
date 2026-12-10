@@ -20,12 +20,14 @@ export function SessionWindow() {
   const g = useGogo(); const v = g.sess;
   if (!v) return null;
   if (v.min) return <div id="session-root"><SessionPill /></div>;
+  if (v.session.kind === "live") return <div id="session-root"><LiveWindow key={v.session.sid} s={v.session} /></div>;
   return <div id="session-root"><Window key={v.session.sid} s={v.session} animate={v.animate} /></div>;
 }
 
 function SessionPill() {
   const g = useGogo(); const v = g.sess!;
-  return <button className="sess-pill" onClick={() => g.setSess({ ...v, min: false })}><span>{v.session.sid}</span><span style={{ opacity: .75 }}>{v.session.kind === "email" ? "Draft ready · not sent" : "Ready · preview"}</span></button>;
+  const live = v.session.kind === "live";
+  return <button className="sess-pill" onClick={() => g.setSess({ ...v, min: false })}>{live && g.run && <span className="live" />}<span>{v.session.sid}</span><span style={{ opacity: .75 }}>{live ? (g.run ? "Browsing…" : "Browser session") : v.session.kind === "email" ? "Draft ready · not sent" : "Ready · preview"}</span></button>;
 }
 
 function Window({ s, animate }: { s: BrowserSession; animate: boolean }) {
@@ -115,6 +117,114 @@ function Window({ s, animate }: { s: BrowserSession; animate: boolean }) {
             return <li key={i} className={st}><span className="si">{st === "completed" && <Icon name="check" />}</span>{label}</li>;
           })}</ol>
           <p style={{ fontSize: 12.5, color: "#7b8090", margin: "12px 0 0" }}>{email ? "Nothing is sent until you approve it." : "This window is a preview of the steps. Gogo doesn’t drive a live browser, so no website is visited and nothing is booked."}</p>
+        </div>
+      </div>
+      <div className="sess-ctrls">
+        <button className="sctl" type="button" aria-pressed={v.plan} onClick={() => g.setSess({ ...v, plan: !v.plan })}><Dots /> Plan</button>
+        <button className="sctl round-c" type="button" aria-label="Minimise session window" onClick={() => g.setSess({ ...v, min: true, plan: false })}><Icon name="min" /></button>
+        <button className="sctl round-c" type="button" aria-label="Close session window" onClick={() => g.setSess(null)}><Icon name="x" /></button>
+      </div>
+    </div>
+  );
+}
+
+
+// ---------- live browser window (interactive) ----------
+interface LiveView { vw?: number; vh?: number; status?: string; action?: string; url?: string; title?: string; log?: { id: number; label: string; status: string }[]; alive?: boolean; ended?: boolean; shotAt?: number; shot?: string | null }
+const shots = new Map<string, string>(); // last screenshot per session, kept while the page is open
+const SPECIAL = new Set(["Enter", "Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
+
+function LiveWindow({ s }: { s: BrowserSession }) {
+  const g = useGogo(); const v = g.sess!;
+  const [view, setView] = useState<LiveView | null>(null);
+  const [shot, setShot] = useState<string | null>(shots.get(s.sid) ?? null);
+  const [addr, setAddr] = useState(""); const [editing, setEditing] = useState(false);
+  const [focused, setFocused] = useState(false); const [err, setErr] = useState("");
+  const since = useRef(0); const fastUntil = useRef(0); const buf = useRef(""); const bufT = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wheel = useRef(0); const wheelT = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queue = useRef(Promise.resolve()); const imgRef = useRef<HTMLImageElement>(null); const viewRef = useRef<HTMLDivElement>(null);
+  const addrRef = useRef<HTMLInputElement>(null); const justFocused = useRef(false);
+  // Select the whole address as soon as editing starts, before the next keystroke.
+  useLayoutEffect(() => { if (editing) addrRef.current?.select(); }, [editing]);
+
+  const apply = (j: LiveView) => { if (j.shot) { shots.set(s.sid, j.shot); setShot(j.shot); since.current = j.shotAt || since.current; } setView(j); };
+  useEffect(() => {
+    let dead = false, timer: ReturnType<typeof setTimeout> | null = null, idle = 0;
+    const tick = async () => {
+      try {
+        const r = await fetch(`/api/browser/${s.sid}?since=${since.current}`, { cache: "no-store" });
+        const j = (await r.json()) as LiveView; if (dead) return;
+        apply(j); if (!r.ok || j.ended) return;
+        idle = j.status === "working" || Date.now() < fastUntil.current ? 0 : idle + 1;
+      } catch { /* retry */ }
+      if (!dead) timer = setTimeout(tick, idle > 30 ? 3000 : idle > 6 ? 1200 : 300);
+    };
+    tick();
+    return () => { dead = true; if (timer) clearTimeout(timer); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s.sid]);
+
+  // Every input is sent in order; the reply carries a fresh screenshot.
+  const send = (ev: Record<string, unknown>) => {
+    fastUntil.current = Date.now() + 4000; setErr("");
+    queue.current = queue.current.then(async () => {
+      try {
+        const r = await fetch(`/api/browser/${s.sid}/input`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(ev) });
+        const j = await r.json(); if (!r.ok) { setErr(j.error || (j.ended ? "This browser session has ended." : "That didn't work.")); if (j.ended) setView((x) => ({ ...x, ended: true })); return; }
+        apply({ ...j, shot: j.shot }); since.current = j.shotAt || since.current;
+      } catch { setErr("Couldn't reach the browser."); }
+    });
+  };
+  const flush = () => { if (bufT.current) clearTimeout(bufT.current); bufT.current = null; if (buf.current) { send({ type: "type", text: buf.current }); buf.current = ""; } };
+  const onClick = (e: React.MouseEvent<HTMLImageElement>) => {
+    const img = imgRef.current; if (!img || view?.ended) return;
+    const r = img.getBoundingClientRect(); const vw = view?.vw || 1024, vh = view?.vh || 660;
+    const scale = Math.max(r.width / vw, r.height / vh);
+    flush(); send({ type: "click", x: Math.round((e.clientX - r.left) / scale), y: Math.round((e.clientY - r.top) / scale) });
+    viewRef.current?.focus();
+  };
+  const onKey = (e: React.KeyboardEvent) => {
+    if (view?.ended) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); flush(); send({ type: "key", key: "SelectAll" }); return; }
+    if (e.ctrlKey || e.metaKey || e.altKey) return; // Ctrl+V arrives as a paste event
+    if (e.key.length === 1) { e.preventDefault(); buf.current += e.key; if (bufT.current) clearTimeout(bufT.current); bufT.current = setTimeout(flush, 140); }
+    else if (SPECIAL.has(e.key)) { e.preventDefault(); flush(); send({ type: "key", key: e.key }); }
+  };
+  const onWheel = (e: React.WheelEvent) => {
+    if (view?.ended) return; wheel.current += e.deltaY;
+    if (!wheelT.current) wheelT.current = setTimeout(() => { const dy = wheel.current; wheel.current = 0; wheelT.current = null; if (dy) send({ type: "scroll", dy }); }, 120);
+  };
+  useEffect(() => { const el = viewRef.current; if (!el) return; const stop = (e: WheelEvent) => e.preventDefault(); el.addEventListener("wheel", stop, { passive: false }); return () => el.removeEventListener("wheel", stop); }, []);
+
+  const url = view?.url && view.url !== "about:blank" ? view.url : s.url;
+  const working = view?.status === "working"; const ended = view?.ended;
+  return (
+    <div className={`sess live-sess ${v.plan ? "plan-open" : ""}`} role="region" aria-label={`Browser session ${s.sid}`}>
+      <div className="sess-chrome">
+        <button className="addr-btn" type="button" aria-label="Back" title="Back" disabled={ended} onClick={() => send({ type: "back" })}><Icon name="chev" size={14} className="flip" /></button>
+        <form className="sess-addr" onSubmit={(e) => { e.preventDefault(); if (addr.trim()) send({ type: "goto", url: addr.trim() }); setEditing(false); (document.activeElement as HTMLElement)?.blur(); }}>
+          <Icon name="lock" />
+          <input ref={addrRef} className="addr-in" aria-label="Address" value={editing ? addr : url ? url.replace(/^https?:\/\/(www\.)?/, "") : ""} placeholder="Search or type a web address" disabled={ended}
+            onFocus={() => { justFocused.current = true; setAddr(url || ""); setEditing(true); }} onMouseUp={(e) => { if (justFocused.current) { e.preventDefault(); justFocused.current = false; } }}
+            onBlur={() => setEditing(false)} onChange={(e) => { justFocused.current = false; setAddr(e.target.value); }} />
+        </form>
+        <span className="sess-id">{s.sid}</span>
+        <span className={`sess-tag ${ended ? "" : "live"}`} title="Gogo is driving a real browser">{ended ? "Ended" : "Live"}</span>
+      </div>
+      <div className={`sess-view live-view ${focused ? "focused" : ""}`} ref={viewRef} tabIndex={ended ? -1 : 0} onKeyDown={onKey} onWheel={onWheel}
+        onPaste={(e) => { const t = e.clipboardData.getData("text"); if (t) { e.preventDefault(); flush(); send({ type: "type", text: t.slice(0, 500) }); } }}
+        onFocus={() => setFocused(true)} onBlur={() => { flush(); setFocused(false); }} aria-label="Gogo's browser. Click to interact, then type.">
+        <div className="sess-prog" style={{ width: working ? "70%" : "0", opacity: working ? 1 : 0 }} />
+        {shot ? <img ref={imgRef} className="live-shot" src={shot} alt={view?.title ? `Gogo's browser showing ${view.title}` : "Gogo's browser"} onClick={onClick} draggable={false} />
+          : <div className="sim-start" style={{ opacity: 1 }}><div>{ended ? "This browser session has ended." : <><div className="spin" />Starting the browser…</>}</div></div>}
+        {working ? <div className="live-action"><span className="dot" />{view?.action}</div>
+          : ended ? <div className="live-action">Session ended</div>
+          : err ? <div className="live-action bad">{err}</div>
+          : shot && <div className="live-action hint">{focused ? "You’re in control: click, type and scroll here" : "Click the page to use it yourself"}</div>}
+        <div className="sess-plan">
+          <h5>Plan</h5>
+          {view?.log?.length ? <ol className="plan-l">{view.log.map((x) => <li key={x.id} className={x.status}><span className="si">{x.status === "completed" ? <Icon name="check" /> : x.status === "failed" || x.status === "blocked" ? <Icon name="x" /> : null}</span>{x.label}</li>)}</ol> : <p style={{ fontSize: 13, color: "#7b8090" }}>No steps yet.</p>}
+          <p style={{ fontSize: 12.5, color: "#7b8090", margin: "12px 0 0" }}>Gogo drives a real browser here, and you can use it too. Gogo won’t type passwords or card details or press pay buttons; you can do those yourself in this window.{url && <> <a href={url} target="_blank" rel="noopener noreferrer">Open this page in a new tab</a></>}</p>
         </div>
       </div>
       <div className="sess-ctrls">

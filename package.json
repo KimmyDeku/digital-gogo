@@ -11,8 +11,9 @@
     "typecheck": "tsc --noEmit",
     "test:rls": "node tests/rls.test.mjs",
     "test:agent": "tsx --conditions=react-server --tsconfig tsconfig.json tests/agent.test.ts",
-    "test": "npm run test:rls && npm run test:agent",
-    "test:local": "node tests/local.test.mjs"
+    "test": "npm run test:rls && npm run test:agent && npm run test:browser",
+    "test:local": "node tests/local.test.mjs",
+    "test:browser": "tsx --conditions=react-server --tsconfig tsconfig.json tests/browser.test.ts"
   },
   "engines": {
     "node": ">=20.9"
@@ -22,6 +23,7 @@
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.120.0",
     "next": "^16.5.1",
+    "playwright": "^1.63.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "server-only": "^0.0.1",

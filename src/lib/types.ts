@@ -23,7 +23,7 @@ export interface Conversation { id: string; user_id: string; project_id: string 
 export interface Attachment { name: string; kind: "image" | "text" | "pdf" | "file"; mediaType?: string; excerpt?: string }
 export interface Ref { kind: "task" | "approval" | "automation" | "project" | "connect" | "memory"; id: string; label?: string }
 export interface SessionField { label: string; value: string }
-export interface BrowserSession { sid: string; kind: "flights" | "hotels" | "shopping" | "search" | "form" | "email"; type?: "email" | "message"; via?: string; title: string; url: string; fields: SessionField[] }
+export interface BrowserSession { sid: string; kind: "flights" | "hotels" | "shopping" | "search" | "form" | "email" | "live"; type?: "email" | "message"; via?: string; title: string; url: string; fields: SessionField[] }
 export interface RunStep { id: string; label: string; status: StepStatus; detail?: string }
 export interface MessageMeta {
   refs?: Ref[]; sessions?: BrowserSession[]; run?: { title: string; status: "done" | "waiting" | "failed" | "stopped"; steps: RunStep[] };
