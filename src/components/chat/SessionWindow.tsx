@@ -2,7 +2,7 @@
 // Visible session window. It shows, step by step, exactly what Gogo set up from the user's request.
 // Website sessions are PREVIEWS (no website is visited); email sessions are drafts that stop before Send.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { BrowserSession } from "@/lib/types";
+import type { BrowserSession, SessionResult } from "@/lib/types";
 import { SERVICES } from "@/lib/services";
 import { useGogo } from "@/components/app/store";
 import { Icon, } from "@/components/ui/icons";
@@ -27,7 +27,7 @@ export function SessionWindow() {
 function SessionPill() {
   const g = useGogo(); const v = g.sess!;
   const live = v.session.kind === "live";
-  return <button className="sess-pill" onClick={() => g.setSess({ ...v, min: false })}>{live && g.run && <span className="live" />}<span>{v.session.sid}</span><span style={{ opacity: .75 }}>{live ? (g.run ? "Browsing…" : "Browser session") : v.session.kind === "email" ? "Draft ready · not sent" : "Ready · preview"}</span></button>;
+  return <button className="sess-pill" onClick={() => g.setSess({ ...v, min: false })}>{live && g.run && <span className="live" />}<span>{v.session.sid}</span><span style={{ opacity: .75 }}>{live ? (v.session.status === "completed" ? "Completed · see results" : g.run ? "Browsing…" : "Browser session") : v.session.kind === "email" ? "Draft ready · not sent" : "Ready · preview"}</span></button>;
 }
 
 function Window({ s, animate }: { s: BrowserSession; animate: boolean }) {
@@ -130,7 +130,7 @@ function Window({ s, animate }: { s: BrowserSession; animate: boolean }) {
 
 
 // ---------- live browser window (interactive) ----------
-interface LiveView { vw?: number; vh?: number; zoom?: number; status?: string; waiting?: string; action?: string; url?: string; title?: string; log?: { id: number; label: string; status: string }[]; alive?: boolean; ended?: boolean; shotAt?: number; shot?: string | null }
+interface LiveView { vw?: number; vh?: number; zoom?: number; status?: string; waiting?: string; action?: string; url?: string; title?: string; log?: { id: number; label: string; status: string }[]; alive?: boolean; ended?: boolean; completed?: boolean; result?: SessionResult; resumedFrom?: string; shotAt?: number; shot?: string | null }
 const shots = new Map<string, string>(); // last screenshot per session, kept while the page is open
 const SPECIAL = new Set(["Enter", "Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
 
@@ -141,6 +141,7 @@ function LiveWindow({ s }: { s: BrowserSession }) {
   const [addr, setAddr] = useState(""); const [editing, setEditing] = useState(false);
   const [focused, setFocused] = useState(false); const [err, setErr] = useState("");
   const [large, setLarge] = useState(false);
+  const [showResults, setShowResults] = useState(true);
   const zoom = view?.zoom ?? 1;
   const ZOOMS = [0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
   const zoomBy = (d: number) => { const i = ZOOMS.findIndex((z) => z >= zoom - 0.001); const next = ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, (i < 0 ? 4 : i) + d))]; send({ type: "zoom", level: next }); };
@@ -207,7 +208,11 @@ function LiveWindow({ s }: { s: BrowserSession }) {
   useEffect(() => { const el = viewRef.current; if (!el) return; const stop = (e: WheelEvent) => e.preventDefault(); el.addEventListener("wheel", stop, { passive: false }); return () => el.removeEventListener("wheel", stop); }, []);
 
   const url = view?.url && view.url !== "about:blank" ? view.url : s.url;
-  const working = view?.status === "working"; const ended = view?.ended;
+  const completed = s.status === "completed" || !!view?.completed; const result = s.result || view?.result;
+  const working = view?.status === "working" && !completed; const ended = view?.ended || completed;
+  const resumedFrom = s.resumedFrom || view?.resumedFrom;
+  // Once the session is done, every step in its plan shows as done (except ones that failed or were blocked).
+  const log = (view?.log || []).map((x) => (completed && x.status === "in_progress" ? { ...x, status: "completed" } : x));
   return (<>
     {large && <div className="sess-backdrop" onClick={() => setLarge(false)} aria-hidden="true" />}
     <div className={`sess live-sess ${large ? "sess-large" : ""} ${v.plan ? "plan-open" : ""} ${view?.waiting && !ended ? "your-turn" : ""}`} role="region" aria-label={`Browser session ${s.sid}`}>
@@ -225,7 +230,8 @@ function LiveWindow({ s }: { s: BrowserSession }) {
           <button type="button" className="addr-btn" onClick={() => zoomBy(1)} disabled={ended || zoom >= 2} aria-label="Zoom in" title="Zoom in (Ctrl +)">+</button>
         </div>
         <span className="sess-id">{s.sid}</span>
-        <span className={`sess-tag ${ended ? "" : "live"}`} title="Gogo is driving a real browser">{ended ? "Ended" : "Live"}</span>
+        {resumedFrom && <span className="sess-tag resumed" title={`Carries on from session ${resumedFrom}, with the same page and sign-ins`}>Resumed</span>}
+        <span className={`sess-tag ${completed ? "done" : ended ? "" : "live"}`} title={completed ? "This session finished its task and the browser was closed" : "Gogo is driving a real browser"}>{completed ? "✓ Completed" : ended ? "Ended" : "Live"}</span>
         <button type="button" className="addr-btn" onClick={() => setLarge(!large)} aria-label={large ? "Make the window smaller" : "Enlarge the window"} title={large ? "Smaller (Esc)" : "Enlarge"}><Icon name={large ? "min" : "max"} size={15} /></button>
       </div>
       <div className={`sess-view live-view ${focused ? "focused" : ""}`} ref={viewRef} tabIndex={ended ? -1 : 0} onKeyDown={onKey} onWheel={onWheel}
@@ -234,22 +240,54 @@ function LiveWindow({ s }: { s: BrowserSession }) {
         <div className="sess-prog" style={{ width: working ? "70%" : "0", opacity: working ? 1 : 0 }} />
         {shot ? <img ref={imgRef} className="live-shot" src={shot} alt={view?.title ? `Gogo's browser showing ${view.title}` : "Gogo's browser"} onClick={onClick} draggable={false} />
           : <div className="sim-start" style={{ opacity: 1 }}><div>{ended ? "This browser session has ended." : <><div className="spin" />Starting the browser…</>}</div></div>}
+        {completed && result && showResults && <ResultPanel s={s} result={result} onHide={() => setShowResults(false)} />}
         {view?.waiting && !working && !ended ? <div className="live-action turn">✋ Your turn: {view.waiting}</div>
           : working ? <div className="live-action"><span className="dot" />{view?.action}</div>
+          : completed ? (showResults && result ? null : <button type="button" className="live-action done-a" onClick={() => setShowResults(true)}>✓ Session completed · show results</button>)
           : ended ? <div className="live-action">Session ended</div>
           : err ? <div className="live-action bad">{err}</div>
           : shot && <div className="live-action hint">{focused ? "You’re in control: click, type and scroll here" : "Click the page to use it yourself"}</div>}
         <div className="sess-plan">
-          <h5>Plan</h5>
-          {view?.log?.length ? <ol className="plan-l">{view.log.map((x) => <li key={x.id} className={x.status}><span className="si">{x.status === "completed" ? <Icon name="check" /> : x.status === "failed" || x.status === "blocked" ? <Icon name="x" /> : null}</span>{x.label}</li>)}</ol> : <p style={{ fontSize: 13, color: "#7b8090" }}>No steps yet.</p>}
+          <h5 className="plan-h">Plan {completed ? <span className="plan-state done">✓ Completed</span> : working ? <span className="plan-state">In progress</span> : view?.waiting ? <span className="plan-state wait">Waiting for you</span> : null}</h5>
+          {log.length ? <ol className="plan-l">{log.map((x) => <li key={x.id} className={x.status}><span className="si">{x.status === "completed" ? <Icon name="check" /> : x.status === "failed" || x.status === "blocked" ? <Icon name="x" /> : null}</span>{x.label}</li>)}</ol> : <p style={{ fontSize: 13, color: "#7b8090" }}>No steps yet.</p>}
+          {completed && <p className="plan-done">This session finished its task, so the browser was closed. Reply to Gogo and a new session will carry on from {result?.url ? host(result.url) : "the same page"}, with the same sign-ins.</p>}
           <p style={{ fontSize: 12.5, color: "#7b8090", margin: "12px 0 0" }}>Gogo drives a real browser here, and you can use it too. Gogo won’t type passwords or card details or press pay buttons; you can do those yourself in this window.{url && <> <a href={url} target="_blank" rel="noopener noreferrer">Open this page in a new tab</a></>}</p>
         </div>
       </div>
       <div className="sess-ctrls">
-        <button className="sctl" type="button" aria-pressed={v.plan} onClick={() => g.setSess({ ...v, plan: !v.plan })}><Dots /> Plan</button>
+        <button className={`sctl ${completed ? "plan-complete" : ""}`} type="button" aria-pressed={v.plan} onClick={() => g.setSess({ ...v, plan: !v.plan })}>{completed ? <><Icon name="check" size={14} /> Plan · Completed</> : <><Dots /> Plan</>}</button>
         <button className="sctl round-c" type="button" aria-label="Minimise session window" onClick={() => g.setSess({ ...v, min: true, plan: false })}><Icon name="min" /></button>
         <button className="sctl round-c" type="button" aria-label="Close session window" onClick={() => g.setSess(null)}><Icon name="x" /></button>
       </div>
     </div>
   </>);
+}
+
+/** Shown in the window when a session has finished: what it found and Gogo's follow-up questions.
+ *  Answering sends a chat message; Gogo then opens a new session that carries on from here. */
+function ResultPanel({ s, result, onHide }: { s: BrowserSession; result: SessionResult; onHide: () => void }) {
+  const g = useGogo(); const v = g.sess!;
+  const [reply, setReply] = useState("");
+  const busy = !!g.run;
+  const answer = (text: string) => { if (!text.trim() || busy) return; g.send({ convId: v.convId, text: text.trim() }); setReply(""); };
+  return (
+    <div className="sess-result" role="region" aria-label="Session results">
+      <div className="sr-in">
+        <div className="sr-h"><span className="sr-tick"><Icon name="check" size={16} /></span><div className="grow"><b>Session {s.sid} completed</b><small>{result.title ? `${result.title} · ` : ""}{result.url ? host(result.url) : ""}</small></div>
+          <button type="button" className="btn sm ghost" onClick={onHide}>View last page</button></div>
+        <p className="sr-sum">{result.summary}</p>
+        <div className="sr-ask">
+          <div className="kind">Gogo asks</div>
+          {result.questions.map((q, i) => <div key={i} className="sr-q"><span className="grow">{q}</span><button type="button" className="btn sm primary" disabled={busy} onClick={() => answer(`Yes, please. (${q})`)}>Yes</button></div>)}
+          <form className="sr-reply" onSubmit={(e) => { e.preventDefault(); answer(reply); }}>
+            <input className="input" value={reply} onChange={(e) => setReply(e.target.value)} placeholder={busy ? "Gogo is working…" : "Reply to Gogo…"} disabled={busy} aria-label="Reply to Gogo" maxLength={2000} />
+            <button className="btn sm primary" type="submit" disabled={busy || !reply.trim()}>Send</button>
+          </form>
+          <small className="faint">Your reply opens a new browser session that carries on from here.</small>
+        </div>
+        {result.highlights.length > 0 && <><div className="kind sr-k">What I found</div><ol className="sr-list">{result.highlights.map((h, i) => (
+          <li key={i}><div className="grow"><b>{h.title}</b>{h.detail && <small>{h.detail}</small>}</div>{h.url && <a className="btn sm" href={h.url} target="_blank" rel="noopener noreferrer">Open</a>}</li>))}</ol></>}
+      </div>
+    </div>
+  );
 }

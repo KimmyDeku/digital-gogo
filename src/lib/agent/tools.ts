@@ -3,7 +3,7 @@ import "server-only";
 // Model output is never executed as code. Tools run with the user's own Supabase session, so RLS applies.
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { BrowserSession, Prefs, Ref, RunStep, StepStatus } from "@/lib/types";
+import type { BrowserSession, Prefs, Ref, RunStep, SessionResult, StepStatus } from "@/lib/types";
 import { CATEGORIES } from "@/lib/types";
 import { SERVICES } from "@/lib/services";
 import { fmtFull, nextRun, parseLocal, trunc } from "@/lib/dates";
@@ -11,7 +11,7 @@ import { logActivity, notify } from "@/lib/server/log";
 import { convert } from "@/lib/server/fx";
 import { searchAvailable, webSearch } from "@/lib/server/search";
 import { listEvents, readDriveFile, searchDrive, searchEmail } from "@/lib/integrations/adapters";
-import { actClick, actFill, actOpen, actPress, actRead, actSearch, actType, browserAvailable, ensureSession, setWaiting } from "@/lib/browser/engine";
+import { actClick, actFill, actOpen, actPress, actRead, actSearch, actType, activeSession, browserAvailable, canFinish, ensureSession, finishSession, setWaiting } from "@/lib/browser/engine";
 import { FORM_FIELDS, type FormProfile } from "@/lib/types";
 import type { ToolDef } from "./provider";
 
@@ -22,6 +22,7 @@ export type AgentEvent =
   | { t: "reset_text" }
   | { t: "ref"; ref: Ref }
   | { t: "session"; session: BrowserSession }
+  | { t: "session_done"; sid: string; result: SessionResult }
   | { t: "sources"; sources: { title: string; url: string }[] }
   | { t: "done"; messageId: string }
   | { t: "error"; message: string };
@@ -366,6 +367,23 @@ export const TOOLS = [
     },
   }),
   tool({
+    name: "browser_finish",
+    description: "End the browser session once the search or task is done and you have read the results. The browser closes and its window shows your summary, the best options and your follow-up questions. When the user answers, any browser tool opens a NEW session that carries on from the same page with the same sign-ins. Don't call it while the user has a step to do in the window, a form is half-filled, or you've asked them to pay there.",
+    input: z.object({
+      summary: z.string().min(3).max(600).describe("One or two sentences: what you searched and what you found"),
+      highlights: z.array(z.object({ title: z.string().max(120), detail: z.string().max(200).optional(), url: z.string().max(600).optional() })).max(6).optional().describe("The best options you actually read, e.g. {title:'Emirates · USD 1,342', detail:'15:55 → 17:30+1 · 1 stop · 20h 35m', url}"),
+      questions: z.array(z.string().min(3).max(160)).min(1).max(3).describe("Short follow-up questions that move the task forward, e.g. 'Shall I check return flights on 23 Dec?'"),
+    }),
+    available: () => browserAvailable(),
+    async execute(i, ctx) {
+      const e = activeSession(ctx.userId, ctx.conv.id);
+      if (!e) return { finished: false, note: "There is no open browser session to finish." };
+      if (!canFinish(e)) return { finished: false, note: e.waiting ? "The user still has a step to do in the window, so the session stays open." : "A form has unsaved typing, so the session stays open. Submit it or ask the user first." };
+      const r = await completeSession(ctx, e, { summary: i.summary, highlights: (i.highlights || []).map((h) => ({ ...h, url: h.url && /^https?:\/\//.test(h.url) ? h.url : undefined })), questions: i.questions });
+      return { finished: true, session_id: e.sid, last_page: r.url, note: "The window now shows the results and your questions. Reply briefly with the results and ask the same follow-up question(s). When the user answers, just use the browser tools: a new session opens and carries on from this page." };
+    },
+  }),
+  tool({
     name: "browser_hand_over",
     description: "Hand the browser to the user for a step only they should do: typing a password or verification code, solving an 'I'm not a robot' check, paying, or choosing something personal. The session window shows 'Your turn' with your message. Call it, tell the user in one line what to do, then STOP and wait for them to say they're done.",
     input: z.object({ reason: z.enum(["password", "verification_code", "captcha", "payment", "choice", "other"]), message: z.string().min(3).max(160).describe("Short instruction shown to the user, e.g. 'Type your Booking.com password, then tap I’m done'") }),
@@ -397,16 +415,34 @@ export const TOOLS = [
 ];
 
 type Entry = Awaited<ReturnType<typeof ensureSession>>["entry"];
+/** Finishes a live session: closes the browser, marks the plan done and shows the results in its window. */
+export async function completeSession(ctx: ToolCtx, e: Entry, r: Pick<SessionResult, "summary" | "highlights" | "questions">) {
+  const s = ctx.step(`Finishing session ${e.sid}`);
+  const result = await finishSession(e, { summary: trunc(r.summary, 600), highlights: r.highlights.slice(0, 6), questions: r.questions.slice(0, 3) });
+  let session = ctx.sessions.find((x) => x.sid === e.sid);
+  // A session opened in an earlier reply (e.g. before a hand-over) is added to this reply too.
+  if (!session) { session = { sid: e.sid, kind: "live", title: result.title || "Browser", url: "", fields: [], ...(e.resumedFrom ? { resumedFrom: e.resumedFrom } : {}) }; ctx.sessions.push(session); }
+  session.status = "completed"; session.result = result; if (result.url && result.url !== "about:blank") session.url = result.url;
+  ctx.emit({ t: "session_done", sid: e.sid, result });
+  await logActivity(ctx.db, ctx.userId, { kind: "session", title: `Browser session ${e.sid} completed`, status: "completed", category: "General", conversation_id: ctx.conv.id, outcome: trunc(r.summary, 300) });
+  s.done("completed", "Results shown in the session window", `Session ${e.sid} completed`);
+  return result;
+}
 /** Runs a browser action in this conversation's session, opening the live window the first time. */
 async function browse(ctx: ToolCtx, label: string, fn: (e: Entry) => Promise<unknown>, after?: (r: unknown) => void) {
   const s = ctx.step(label);
-  let entry: Entry;
-  try { ({ entry } = await ensureSession(ctx.userId, ctx.conv.id, { timezone: ctx.prefs.timezone })); }
+  let entry: Entry; let created = false;
+  try { ({ entry, created } = await ensureSession(ctx.userId, ctx.conv.id, { timezone: ctx.prefs.timezone })); }
   catch (e) { s.done("failed", (e as Error).message); throw e; }
   let session = ctx.sessions.find((x) => x.sid === entry.sid);
-  if (!session) { session = { sid: entry.sid, kind: "live", title: label, url: entry.url === "about:blank" ? "" : entry.url, fields: [] }; ctx.sessions.push(session); ctx.emit({ t: "session", session: { ...session } }); }
+  if (!session) {
+    session = { sid: entry.sid, kind: "live", status: "live", title: label, url: entry.url === "about:blank" ? (entry.resumeUrl || "") : entry.url, fields: [], ...(entry.resumedFrom ? { resumedFrom: entry.resumedFrom } : {}) };
+    ctx.sessions.push(session); ctx.emit({ t: "session", session: { ...session } });
+  }
+  const resumed = created && entry.resumedFrom ? { resumed_from: entry.resumedFrom, note: `New session ${entry.sid} carries on from ${entry.resumedFrom}: same sign-ins and cookies${entry.resumeUrl ? `; acting on the page reopens ${entry.resumeUrl}` : ""}.` } : null;
   try {
-    const r = await fn(entry);
+    const r0 = await fn(entry);
+    const r = resumed && r0 && typeof r0 === "object" ? { ...resumed, ...(r0 as object) } : r0;
     const page = r as { url?: string; title?: string };
     if (page.url) { session.url = page.url; session.title = page.title || session.title; }
     after?.(r); s.done("completed", page.title ? trunc(page.title, 70) : undefined);
@@ -416,6 +452,30 @@ async function browse(ctx: ToolCtx, label: string, fn: (e: Entry) => Promise<unk
     s.done(/doesn.t press|won.t type|only browses/i.test(msg) ? "blocked" : "failed", trunc(msg, 120));
     throw new Error(msg);
   }
+}
+
+/** If Gogo finished its reply without ending a browser session it no longer needs, ends it here, using the reply
+ *  for the summary, the options card for highlights and the reply's questions as the follow-ups. The session
+ *  stays open when the user has a step to do in it, a form is half-filled, or an approval (e.g. paying) is pending. */
+export async function autoFinish(ctx: ToolCtx, reply: string) {
+  if (!browserAvailable() || !reply.trim()) return;
+  const e = activeSession(ctx.userId, ctx.conv.id);
+  if (!e || !canFinish(e) || !ctx.sessions.some((x) => x.sid === e.sid && x.kind === "live" && x.status !== "completed")) return;
+  if (ctx.refs.some((r) => r.kind === "approval" || r.kind === "handover")) return;
+  if (!e.log.some((l) => l.status === "completed" && !l.label.startsWith("Resuming"))) return;
+  const highlights: SessionResult["highlights"] = [];
+  for (const m of reply.matchAll(/```gogo\s*([\s\S]*?)```/g)) {
+    try {
+      const c = JSON.parse(m[1]) as { type?: string; rows?: unknown[][]; points?: string[] };
+      if (c.type === "comparison" && Array.isArray(c.rows)) c.rows.slice(0, 5).forEach((r) => { const cells = r.map((x) => String(x ?? "")).filter(Boolean); if (cells.length) highlights.push({ title: trunc(cells[0], 120), detail: cells.slice(1).join(" · ").slice(0, 200) || undefined }); });
+      else if (c.type === "summary" && Array.isArray(c.points)) c.points.slice(0, 5).forEach((p) => highlights.push({ title: trunc(String(p), 120) }));
+    } catch { /* not a card */ }
+  }
+  const prose = reply.replace(/```[\s\S]*?```/g, " ").replace(/[*_#>`]/g, "").replace(/\s+/g, " ").trim();
+  const sentences = prose.split(/(?<=[.!?])\s+/);
+  const questions = sentences.filter((x) => x.endsWith("?") && x.length > 8).slice(-3).map((q) => trunc(q, 160));
+  const summary = trunc(sentences.filter((x) => !x.endsWith("?")).join(" ") || prose, 400);
+  await completeSession(ctx, e, { summary, highlights, questions: questions.length ? questions : ["Shall I look into one of these in more detail, or carry on with the next step?"] });
 }
 
 async function ownProject(ctx: ToolCtx, id?: string) {

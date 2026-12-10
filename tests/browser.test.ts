@@ -23,7 +23,7 @@ document.addEventListener("click", (e) => { document.getElementById("clicked").t
 
 (async () => {
   const site = http.createServer((req, res) => {
-    res.writeHead(200, { "Content-Type": "text/html" });
+    res.writeHead(200, { "Content-Type": "text/html", ...(req.url?.startsWith("/results") ? { "Set-Cookie": "seen=1; Path=/" } : {}) });
     if (req.url?.startsWith("/popup")) return res.end(POPUP);
     if (req.url?.startsWith("/login")) return res.end(`<!doctype html><title>Sign in</title><form><h1>Sign in</h1><label>Email <input type="email" name="email"></label><label>Password <input type="password" name="password"></label><button>Sign in</button><a href="#">Forgot password?</a></form>`);
     if (req.url?.startsWith("/join")) return res.end(`<!doctype html><title>Join</title><form><h1>Create your account</h1><label>Full name <input name="name"></label><label>Email <input type="email" name="email"></label><label>Password <input type="password" name="p1"></label><label>Confirm password <input type="password" name="p2"></label><button>Create account</button></form>`);
@@ -91,7 +91,25 @@ document.addEventListener("click", (e) => { document.getElementById("clicked").t
   ok(eng.sessionView(entry.sid, "someone-else", 0) === null, "another user can't see the session");
   const again = await eng.ensureSession("user-1", "conv-1");
   ok(!again.created && again.entry.sid === entry.sid, "a conversation keeps its browser session");
-  await eng.closeSession(entry.sid, "user-1");
-  ok(eng.sessionView(entry.sid, "user-1", 0) === null, "closing ends the session");
+  // Finishing: a half-filled form keeps the session open; a finished search closes it and shows the results.
+  await eng.actOpen(entry, "http://127.0.0.1:4041/");
+  await eng.actType(entry, "Destination", "Kariba", false);
+  ok(!eng.canFinish(entry), "a half-filled form keeps the session open");
+  await eng.actType(entry, "Destination", "Victoria Falls", true);
+  ok(eng.canFinish(entry), "after submitting, the session can be finished");
+  const result = await eng.finishSession(entry, { summary: "Found 2 places to stay.", highlights: [{ title: "River Lodge · USD 95" }], questions: ["Shall I check availability for 16 Dec?"] });
+  const fin = eng.sessionView(entry.sid, "user-1", 0);
+  ok(!!fin && fin.status === "completed" && fin.ended === true && fin.result?.questions.length === 1 && result.url.includes("/results"), "a finished session shows completed with its results and questions");
+  ok(!!fin && fin.log.every((l) => l.status !== "in_progress") && fin.log[fin.log.length - 1].label.startsWith("Session completed") && !!fin.shot, "its plan is all done, ending with 'Session completed', and its last screen is kept");
+  ok(eng.activeSession("user-1", "conv-1") === null && eng.sessionView(entry.sid, "someone-else", 0) === null, "the browser is closed, and other users can't see the results");
+  // Resuming: the next session carries on from the same page with the same cookies.
+  const next = await eng.ensureSession("user-1", "conv-1");
+  ok(next.created && next.entry.sid !== entry.sid && next.entry.resumedFrom === entry.sid, "a new session opens and knows which session it carries on from");
+  const back = await eng.actRead(next.entry);
+  ok(back.url.includes("/results") && /USD 120/.test(back.text) && (await next.entry.context.cookies()).some((c) => c.name === "seen"), "it reopens the last page with the same cookies");
+  const nv = eng.sessionView(next.entry.sid, "user-1", 0)!;
+  ok(nv.log[0].label === `Resuming from session ${entry.sid}` && nv.log.some((l) => /Reopening .* where session/.test(l.label)), "its plan shows it resumed");
+  await eng.closeSession(next.entry.sid, "user-1");
+  ok(eng.sessionView(next.entry.sid, "user-1", 0) === null, "closing ends the session");
   site.close(); process.exit(process.exitCode || 0);
 })();

@@ -190,6 +190,12 @@ export function GogoProvider({ userId, email, initialProfile, initialPrefs, chil
           else if (e.t === "text") set({ text: live.text + e.delta, reading: false });
           else if (e.t === "ref") { set({ refs: [...live.refs, e.ref] }); const tb = REF_TABLE[(e.ref as Ref).kind]; if (tb) refetch(tb, (e.ref as Ref).id); }
           else if (e.t === "session") { set({ sessions: [...live.sessions, e.session] }); setSess({ session: e.session, animate: true, min: false, plan: false, convId: resolvedConv }); }
+          else if (e.t === "session_done") {
+            // The browser closed after finishing; its window stays open and shows the results and Gogo's questions.
+            const done = (x: BrowserSession): BrowserSession => ({ ...x, status: "completed", result: e.result, url: e.result.url || x.url });
+            set({ sessions: live.sessions.some((x) => x.sid === e.sid) ? live.sessions.map((x) => (x.sid === e.sid ? done(x) : x)) : [...live.sessions, done({ sid: e.sid, kind: "live", title: e.result.title || "Browser", url: "", fields: [] })] });
+            setSess((v) => (v && v.session.sid === e.sid ? { ...v, session: done(v.session), min: false, plan: false } : v));
+          }
           else if (e.t === "sources") set({ sources: e.sources });
           else if (e.t === "error") set({ error: e.message });
         }

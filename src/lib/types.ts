@@ -25,7 +25,13 @@ export interface FormProfile { first_name?: string; last_name?: string; email?: 
 export const FORM_FIELDS: [keyof FormProfile, string][] = [["first_name", "First name"], ["last_name", "Last name"], ["email", "Email"], ["phone", "Phone number"], ["username", "Usual username"], ["date_of_birth", "Date of birth"], ["address", "Street address"], ["city", "City"], ["postcode", "Postcode"], ["country", "Country"]];
 export interface Ref { kind: "task" | "approval" | "automation" | "project" | "connect" | "memory" | "handover"; id: string; label?: string }
 export interface SessionField { label: string; value: string }
-export interface BrowserSession { sid: string; kind: "flights" | "hotels" | "shopping" | "search" | "form" | "email" | "live"; type?: "email" | "message"; via?: string; title: string; url: string; fields: SessionField[] }
+export interface SessionResult { summary: string; highlights: { title: string; detail?: string; url?: string }[]; questions: string[]; url: string; title: string; finishedAt: string }
+export interface BrowserSession {
+  sid: string; kind: "flights" | "hotels" | "shopping" | "search" | "form" | "email" | "live"; type?: "email" | "message"; via?: string; title: string; url: string; fields: SessionField[];
+  /** Live sessions: "completed" once the task is done and the browser has been closed. */ status?: "live" | "completed";
+  /** What the finished session found, shown in its window with Gogo's follow-up questions. */ result?: SessionResult;
+  /** The finished session this one carries on from. */ resumedFrom?: string;
+}
 export interface RunStep { id: string; label: string; status: StepStatus; detail?: string }
 export interface MessageMeta {
   refs?: Ref[]; sessions?: BrowserSession[]; run?: { title: string; status: "done" | "waiting" | "failed" | "stopped"; steps: RunStep[] };

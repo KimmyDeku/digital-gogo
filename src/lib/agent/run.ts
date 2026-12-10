@@ -7,7 +7,7 @@ import { trunc } from "@/lib/dates";
 import { logActivity } from "@/lib/server/log";
 import { buildContext } from "./prompt";
 import { getProvider, ProviderError, type Msg, type Part } from "./provider";
-import { runTool, toolDefs, type AgentEvent, type StepHandle, type ToolCtx } from "./tools";
+import { autoFinish, runTool, toolDefs, type AgentEvent, type StepHandle, type ToolCtx } from "./tools";
 
 export interface IncomingImage { mediaType: string; data: string; name: string }
 export interface RunInput {
@@ -134,6 +134,8 @@ export async function runAgent(inp: RunInput): Promise<{ conversationId: string;
       convo.push({ role: "user", parts: results });
       if (round === MAX_ROUNDS - 1) note = "Gogo reached its step limit for one reply. Ask it to carry on.";
     }
+    // A finished browser task ends its session, and the window shows the results and Gogo's questions.
+    if (!stopped && !signal.aborted && !note && providerName !== "preview") await autoFinish(ctx, text).catch((e) => console.error("[gogo] finishing session", e));
   } catch (e) {
     error = e instanceof ProviderError ? e.userMessage : (e as Error).message || "Something went wrong.";
     if (inp.trigger !== "chat") console.error("agent run failed", e);

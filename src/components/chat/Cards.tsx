@@ -152,11 +152,12 @@ export function ApprovalCard({ id, label }: { id: string; label?: string }) {
 }
 
 export function SessionCard({ s, convId }: { s: BrowserSession; convId: string | null }) {
-  const g = useGogo(); const email = s.kind === "email"; const live = s.kind === "live";
+  const g = useGogo(); const email = s.kind === "email"; const live = s.kind === "live"; const done = live && s.status === "completed";
   const host = (() => { try { return new URL(s.url).host.replace(/^www\./, ""); } catch { return ""; } })();
   return (
-    <div className="rc sess-card"><div className="rc-h"><span className="sdot"><Icon name="act" /></span><div className="grow"><h4>{live ? (host ? `Browsed ${host}` : "Browser session") : s.title}</h4><div className="kind">{live ? `Browser session ${s.sid} · real browsing` : email ? `Compose session ${s.sid} · draft, not sent` : `Browser session ${s.sid} · preview, no website visited`}</div></div></div>
-      <div className="rc-f"><button className="btn sm" onClick={() => g.setSess({ session: s, animate: false, min: false, plan: false, convId })}>Show window</button>
+    <div className="rc sess-card"><div className="rc-h"><span className="sdot"><Icon name={done ? "check" : "act"} /></span><div className="grow"><h4>{live ? (host ? `Browsed ${host}` : "Browser session") : s.title}</h4><div className="kind">{live ? `Browser session ${s.sid}${s.resumedFrom ? ` · carried on from ${s.resumedFrom}` : ""} · real browsing` : email ? `Compose session ${s.sid} · draft, not sent` : `Browser session ${s.sid} · preview, no website visited`}</div></div>{done && <span className="pill ok">Completed</span>}</div>
+      {done && s.result?.summary && <div className="rc-b"><div className="small">{s.result.summary}</div></div>}
+      <div className="rc-f"><button className="btn sm" onClick={() => g.setSess({ session: s, animate: false, min: false, plan: false, convId })}>{done ? "Show results" : "Show window"}</button>
         {!email && s.url && <a className={`btn sm ${live ? "" : "primary"}`} href={s.url} target="_blank" rel="noopener noreferrer">{live ? "Open the page" : "Open live search"}</a>}</div></div>
   );
 }

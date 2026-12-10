@@ -12,10 +12,19 @@ interface Entry {
   sid: string; userId: string; key: string; context: BrowserContext; page: Page;
   status: "working" | "idle" | "closed"; action: string; url: string; title: string;
   log: LogItem[]; shot: string | null; shotAt: number; lastUsed: number; capturing: boolean; timer: NodeJS.Timeout; waiting: string; zoom: number;
+  /** Typed into a form that hasn't been submitted yet (closing now would lose it). */ dirty: boolean;
+  /** Set on a session that carries on from a finished one: the page to reopen before acting on it. */ resumeUrl: string; resumedFrom: string;
 }
-interface State { browser: Browser | null; launching: Promise<Browser> | null; sessions: Map<string, Entry>; exe?: string | null; sweep?: NodeJS.Timeout }
+export interface SessionResult { summary: string; highlights: { title: string; detail?: string; url?: string }[]; questions: string[]; url: string; title: string; finishedAt: string }
+/** What stays of a finished session: its last screen, plan and results (the browser itself is closed). */
+interface Finished {
+  sid: string; userId: string; key: string; url: string; title: string; log: LogItem[]; shot: string | null; shotAt: number; zoom: number;
+  result: SessionResult; storage: Awaited<ReturnType<BrowserContext["storageState"]>> | null; at: number;
+}
+interface State { browser: Browser | null; launching: Promise<Browser> | null; sessions: Map<string, Entry>; finished: Map<string, Finished>; exe?: string | null; sweep?: NodeJS.Timeout }
 const g = globalThis as unknown as { __gogoBrowser?: State };
-const S: State = (g.__gogoBrowser ||= { browser: null, launching: null, sessions: new Map() });
+const S: State = (g.__gogoBrowser ||= { browser: null, launching: null, sessions: new Map(), finished: new Map() });
+S.finished ||= new Map();
 const req = createRequire(import.meta.url);
 
 // ---------- which browser to drive ----------
@@ -69,7 +78,11 @@ const SECRET_FIELD = /\b(password|passcode|pin|cvv|cvc|security code|card ?numbe
 export const VW = 1024, VH = 660;
 function sweep() {
   if (S.sweep) return;
-  S.sweep = setInterval(() => { for (const e of S.sessions.values()) if (e.status === "closed" || Date.now() - e.lastUsed > 15 * 60_000) void closeEntry(e); }, 60_000);
+  S.sweep = setInterval(() => {
+    for (const e of S.sessions.values()) if (e.status === "closed" || Date.now() - e.lastUsed > 15 * 60_000) void closeEntry(e);
+    // Finished sessions (and their sign-in cookies) are kept in memory only, for 3 hours.
+    for (const f of S.finished.values()) if (Date.now() - f.at > 3 * 3600_000) S.finished.delete(f.sid);
+  }, 60_000);
   S.sweep.unref?.();
 }
 async function closeEntry(e: Entry) {
@@ -91,18 +104,25 @@ export async function ensureSession(userId: string, key: string, opts: { locale?
   for (const e of S.sessions.values()) if (e.key === key && e.userId === userId && e.status !== "closed" && !e.page.isClosed()) { e.lastUsed = Date.now(); return { entry: e, created: false }; }
   if (S.sessions.size >= 4) { const oldest = [...S.sessions.values()].sort((a, b) => a.lastUsed - b.lastUsed)[0]; await closeEntry(oldest); }
   const browser = await getBrowser();
+  // Carry on from this conversation's last finished session: same sign-ins and cookies, same page, same zoom.
+  const prev = lastFinished(userId, key);
   const context = await browser.newContext({
-    viewport: { width: VW, height: VH }, acceptDownloads: false, locale: opts.locale || "en-GB", timezoneId: opts.timezone,
+    viewport: { width: VW, height: VH }, acceptDownloads: false, locale: opts.locale || "en-GB", timezoneId: opts.timezone, storageState: prev?.storage || undefined,
     userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
   });
   // Block requests to this computer / the local network, including redirects and page scripts.
   await context.route("**/*", (r) => { try { const h = new URL(r.request().url()).hostname; if (!allowLocal() && PRIVATE.test(h)) return r.abort(); } catch { /* data: etc. */ } return r.continue(); });
   const page = await context.newPage();
   page.on("dialog", (d) => d.dismiss().catch(() => {}));
+  page.on("framenavigated", (f) => { if (f === page.mainFrame()) e.dirty = false; });
   // Keep the chosen zoom level on every page the session visits.
   page.on("domcontentloaded", () => { if (e.zoom !== 1) void applyZoom(e); });
   page.on("popup", async (p) => { const u = p.url(); await p.close().catch(() => {}); if (u && u !== "about:blank") await page.goto(u).catch(() => {}); });
-  const e: Entry = { sid: newSid(), userId, key, context, page, status: "idle", action: "", url: "about:blank", title: "", log: [], waiting: "", zoom: 1, shot: null, shotAt: 0, lastUsed: Date.now(), capturing: false, timer: setInterval(() => {}, 1 << 30) };
+  const e: Entry = { sid: newSid(), userId, key, context, page, status: "idle", action: "", url: "about:blank", title: "", log: [], waiting: "", zoom: prev?.zoom || 1, shot: null, shotAt: 0, lastUsed: Date.now(), capturing: false, timer: setInterval(() => {}, 1 << 30), dirty: false, resumeUrl: "", resumedFrom: "" };
+  if (prev) {
+    e.resumedFrom = prev.sid; e.resumeUrl = prev.url && prev.url !== "about:blank" ? prev.url : "";
+    e.log.push({ id: 1, label: `Resuming from session ${prev.sid}`, status: "completed" });
+  }
   clearInterval(e.timer);
   let tickN = 0;
   e.timer = setInterval(() => { tickN++; const idle = Date.now() - e.lastUsed; if (e.status === "working" || idle < 4000 || (idle < 90_000 && tickN % 4 === 0)) void capture(e); }, 350);
@@ -110,8 +130,45 @@ export async function ensureSession(userId: string, key: string, opts: { locale?
   return { entry: e, created: true };
 }
 export function sessionView(sid: string, userId: string, since: number) {
-  const e = S.sessions.get(sid); if (!e || e.userId !== userId) return null;
-  return { sid, vw: VW, vh: VH, zoom: e.zoom, status: e.status, waiting: e.waiting, action: e.action, url: e.url, title: e.title, log: e.log.slice(-30), alive: e.status !== "closed", shotAt: e.shotAt, shot: e.shotAt > since ? e.shot : null };
+  const e = S.sessions.get(sid);
+  if (!e || e.userId !== userId) {
+    const f = S.finished.get(sid); if (!f || f.userId !== userId) return null;
+    return { sid, vw: VW, vh: VH, zoom: f.zoom, status: "completed" as const, completed: true, ended: true, waiting: "", action: "", url: f.url, title: f.title, log: f.log.slice(-30), alive: false, shotAt: f.shotAt, shot: f.shotAt > since ? f.shot : null, result: f.result, resumedFrom: "" };
+  }
+  return { sid, vw: VW, vh: VH, zoom: e.zoom, status: e.status, waiting: e.waiting, action: e.action, url: e.url, title: e.title, log: e.log.slice(-30), alive: e.status !== "closed", shotAt: e.shotAt, shot: e.shotAt > since ? e.shot : null, resumedFrom: e.resumedFrom };
+}
+function lastFinished(userId: string, key: string): Finished | null {
+  let best: Finished | null = null;
+  for (const f of S.finished.values()) if (f.userId === userId && f.key === key && (!best || f.at > best.at)) best = f;
+  return best;
+}
+/** This conversation's open browser session, if there is one. */
+export function activeSession(userId: string, key: string): Entry | null {
+  for (const e of S.sessions.values()) if (e.key === key && e.userId === userId && e.status !== "closed" && !e.page.isClosed()) return e;
+  return null;
+}
+/** Whether a session can be closed without losing anything: the user isn't mid-step and no form is half-filled. */
+export const canFinish = (e: Entry) => !e.waiting && !e.dirty && e.status !== "working";
+/** Ends a session once its task is done: keeps the last screen, the plan (all marked done) and the results to
+ *  show in the window, remembers the page and sign-ins so the next session can carry on, then closes the browser. */
+export async function finishSession(e: Entry, r: Omit<SessionResult, "url" | "title" | "finishedAt">) {
+  await capture(e);
+  const storage = await e.context.storageState().catch(() => null);
+  e.log.forEach((l) => { if (l.status === "in_progress") l.status = "completed"; });
+  e.log.push({ id: e.log.length + 1, label: "Session completed · results shown", status: "completed" });
+  const result: SessionResult = { ...r, url: e.url, title: e.title, finishedAt: new Date().toISOString() };
+  for (const f of S.finished.values()) if (f.userId === e.userId && f.key === e.key) f.storage = null; // only the newest keeps sign-ins
+  S.finished.set(e.sid, { sid: e.sid, userId: e.userId, key: e.key, url: e.url, title: e.title, log: e.log, shot: e.shot, shotAt: e.shotAt || Date.now(), zoom: e.zoom, result, storage, at: Date.now() });
+  if (S.finished.size > 40) { const old = [...S.finished.values()].sort((a, b) => a.at - b.at)[0]; S.finished.delete(old.sid); }
+  await closeEntry(e);
+  return result;
+}
+/** In a resumed session, reopens the page the last session finished on before acting on "the page". */
+async function resume(e: Entry) {
+  if (!e.resumeUrl) return; const u = e.resumeUrl; e.resumeUrl = "";
+  await step(e, `Reopening ${u.replace(/^https?:\/\/(www\.)?/, "").split(/[/?#]/)[0]} where session ${e.resumedFrom} left off`, async () => {
+    await e.page.goto(u, { waitUntil: "domcontentloaded", timeout: 30_000 }); await settle(e.page, 3000);
+  }).catch(() => {});
 }
 /** Page zoom inside Gogo's browser (like Ctrl + / Ctrl − in a normal browser). */
 async function applyZoom(e: Entry) { await e.page.evaluate(`document.documentElement && (document.documentElement.style.zoom = "${e.zoom}")`).catch(() => {}); await quiet(e.page, 100, 400); }
@@ -251,7 +308,7 @@ async function typeInto(e: Entry, field: string, text: string) {
 }
 
 export async function actOpen(e: Entry, url: string) {
-  const u = checkUrl(url);
+  const u = checkUrl(url); e.resumeUrl = "";
   return step(e, `Opening ${new URL(u).host}`, async () => {
     await e.page.goto(u, { waitUntil: "domcontentloaded", timeout: 30_000 });
     await settle(e.page); await dismissConsent(e.page);
@@ -259,6 +316,7 @@ export async function actOpen(e: Entry, url: string) {
   });
 }
 export async function actSearch(e: Entry, query: string) {
+  e.resumeUrl = "";
   return step(e, `Searching the web for “${query.slice(0, 60)}”`, async () => {
     // Like a person: open the search page, type into the box, press Enter.
     await e.page.goto("https://html.duckduckgo.com/html/", { waitUntil: "domcontentloaded", timeout: 30_000 });
@@ -273,29 +331,33 @@ export async function actSearch(e: Entry, query: string) {
   });
 }
 export async function actClick(e: Entry, target: string) {
+  await resume(e);
   return step(e, `Clicking “${target.slice(0, 50)}”`, async () => {
     const el = await find(e.page, target, "click");
     if (!el) throw new Error(`Couldn't find “${target}” on the page. Use one of the controls listed by browser_read.`);
     if (PAY_BUTTON.test(await describe(el)) || PAY_BUTTON.test(target)) throw new Error("Gogo doesn't press payment or final booking buttons. Prepare a request_approval for the user with the details and link instead.");
     await el.scrollIntoViewIfNeeded({ timeout: 2000 }).catch(() => {});
     await el.click({ timeout: 6000 });
+    if (/search|submit|find|apply|done|continue|next|go\b|sign ?in|log ?in|save/i.test(target)) e.dirty = false;
     await settle(e.page, 2500);
     return read(e);
   });
 }
 export async function actType(e: Entry, field: string, text: string, submit: boolean) {
+  await resume(e);
   return step(e, `Typing “${text.slice(0, 40)}” into ${field.slice(0, 40) || "the page"}`, async () => {
-    await typeInto(e, field, text);
+    await typeInto(e, field, text); e.dirty = !submit;
     if (submit) { await e.page.keyboard.press("Enter"); await settle(e.page, 3000); }
     return read(e);
   });
 }
 /** Fills several fields in one go (one AI step instead of many), then optionally submits. */
 export async function actFill(e: Entry, fields: { field: string; text: string }[], submit: boolean) {
+  await resume(e);
   return step(e, `Filling in ${fields.map((f) => f.field).join(", ").slice(0, 60)}`, async () => {
     const done: string[] = [];
     for (const f of fields) {
-      try { await typeInto(e, f.field, f.text); done.push(f.field); }
+      try { await typeInto(e, f.field, f.text); done.push(f.field); e.dirty = !submit; }
       catch (err) { const r = await read(e); return { ...r, filled: done, failed: { field: f.field, reason: (err as Error).message.split("\n")[0] } }; }
     }
     if (submit) { await e.page.keyboard.press("Enter"); await settle(e.page, 3000); }
@@ -304,6 +366,7 @@ export async function actFill(e: Entry, fields: { field: string; text: string }[
 }
 const KEYS = ["Enter", "Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Space"];
 export async function actPress(e: Entry, key: string) {
+  await resume(e);
   return step(e, key === "Back" ? "Going back" : `Pressing ${key}`, async () => {
     if (key === "Back") await e.page.goBack({ waitUntil: "domcontentloaded", timeout: 15_000 }).catch(() => {});
     else if (KEYS.includes(key)) await e.page.keyboard.press(key === "Space" ? " " : key);
@@ -313,6 +376,7 @@ export async function actPress(e: Entry, key: string) {
   });
 }
 export async function actRead(e: Entry, focus?: string, scroll?: "down" | "up" | "top") {
+  await resume(e);
   return step(e, scroll ? `Scrolling ${scroll}` : focus ? `Reading the page for “${focus.slice(0, 40)}”` : "Reading the page", async () => {
     if (scroll === "top") await e.page.evaluate("window.scrollTo(0, 0)");
     else if (scroll) { await e.page.mouse.wheel(0, scroll === "down" ? 600 : -600); await quiet(e.page, 150, 600); }
@@ -326,9 +390,9 @@ export type UserInput = { type: "zoom"; level: number } | { type: "click"; x: nu
  *  so the agent's own limits (no passwords, no Pay) don't apply to what they choose to do themselves. */
 export async function userInput(sid: string, userId: string, ev: UserInput) {
   const e = S.sessions.get(sid); if (!e || e.userId !== userId || e.page.isClosed()) return null;
-  e.lastUsed = Date.now(); const page = e.page;
+  e.lastUsed = Date.now(); const page = e.page; if (ev.type !== "zoom") e.resumeUrl = "";
   if (ev.type === "click") { await page.mouse.click(Math.max(0, Math.min(VW, ev.x)), Math.max(0, Math.min(VH, ev.y))); await quiet(page, 150, 900); }
-  else if (ev.type === "type") { await page.keyboard.type(ev.text.slice(0, 500)); }
+  else if (ev.type === "type") { await page.keyboard.type(ev.text.slice(0, 500)); e.dirty = true; }
   else if (ev.type === "key") { if (ev.key === "SelectAll") await page.keyboard.press("ControlOrMeta+A"); else if (KEYS.includes(ev.key)) await page.keyboard.press(ev.key === "Space" ? " " : ev.key); await quiet(page, 120, 700); }
   else if (ev.type === "scroll") { await page.mouse.wheel(0, Math.max(-2000, Math.min(2000, ev.dy))); await quiet(page, 100, 400); }
   else if (ev.type === "goto") {
