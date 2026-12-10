@@ -51,6 +51,7 @@ export function ChatView({ convId }: { convId: string | null }) {
 
   function send(text: string, atts: OutAttachment[]) { g.send({ convId, projectId: projectId || null, text, attachments: atts }); }
   const continueWithout = (svc: string) => {
+    if (svc.startsWith("__done__")) { send("I've done my part in the browser. Please carry on.", []); return; }
     if (svc.startsWith("__connected__")) { send(`${SERVICES[svc.slice(13)].name} is connected. Please carry on.`, []); return; }
     send(`Continue without connecting ${SERVICES[svc]?.name || svc}. Write it for me and I’ll send it myself.`, []);
   };
@@ -114,8 +115,8 @@ function AiMsg({ meta, text, live, convId, projectId, active, onContinueWithout 
   // A "waiting" run is shown as done once the user has acted on everything it was waiting for.
   let run = meta.run;
   if (run && !live && run.status === "waiting") {
-    const pending = refs.some((r: Ref) => r.kind === "approval" ? g.approvals.find((a) => a.id === r.id)?.state === "awaiting" : r.kind === "automation" ? g.automations.some((a) => a.id === r.id && !a.confirmed) : r.kind === "connect" ? active : false);
-    if (!pending) run = { ...run, status: "done", steps: run.steps.map((s: RunStep) => (s.status === "waiting" ? { ...s, status: "completed", detail: undefined, label: /approval/i.test(s.label) ? "You decided" : /connect/i.test(s.label) ? "You chose how to continue" : "You reviewed it" } : s)) };
+    const pending = refs.some((r: Ref) => r.kind === "handover" ? active : r.kind === "approval" ? g.approvals.find((a) => a.id === r.id)?.state === "awaiting" : r.kind === "automation" ? g.automations.some((a) => a.id === r.id && !a.confirmed) : r.kind === "connect" ? active : false);
+    if (!pending) run = { ...run, status: "done", steps: run.steps.map((s: RunStep) => (s.status === "waiting" ? { ...s, status: "completed", detail: undefined, label: /approval/i.test(s.label) ? "You decided" : /^Your turn/i.test(s.label) ? "You did your part in the browser" : /connect/i.test(s.label) ? "You chose how to continue" : "You reviewed it" } : s)) };
   }
   const pieces = splitCards(text || "", !!live);
   return (

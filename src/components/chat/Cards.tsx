@@ -78,6 +78,17 @@ export function RefCard({ r, convId, active, onContinueWithout }: { r: Ref; conv
     const p = g.projects.find((x) => x.id === r.id); if (!p) return null;
     return <div className="rc"><div className="rc-h"><div className="grow"><h4>{p.name}</h4><div className="kind">Project</div></div><Pill s={p.status === "done" ? "completed" : "in_progress"} /></div>{(p.purpose || p.next_step) && <div className="rc-b">{p.purpose && <div>{p.purpose}</div>}{p.next_step && <div className="small muted">Next: {p.next_step}</div>}</div>}<div className="rc-f"><a className="btn sm" href={`/projects/${p.id}`}>Open project</a></div></div>;
   }
+  if (r.kind === "handover") {
+    const sess = g.sess?.session.sid === r.id ? g.sess.session : null;
+    return (
+      <div className="rc handover-card"><div className="rc-h"><span className="svc-ico">✋</span><div className="grow"><div className="kind">Your turn in the browser</div><h4>{r.label}</h4></div>{active ? <span className="pill wait">Waiting for you</span> : <span className="pill ok">Done</span>}</div>
+        {active && <div className="rc-b"><p className="small muted" style={{ margin: 0 }}>Gogo never types passwords, codes or card details. Click into the session window and type it yourself, then tap <b>I’m done</b>.</p></div>}
+        {active && <div className="rc-f">
+          <button className="btn sm" onClick={() => g.setSess({ session: sess || { sid: r.id, kind: "live", title: "Browser", url: "", fields: [] }, animate: false, min: false, plan: false, convId })}>Show window</button>
+          <button className="btn sm primary" onClick={() => onContinueWithout("__done__" + r.id)}>I’m done, carry on</button>
+        </div>}
+      </div>);
+  }
   if (r.kind === "connect") {
     const s = SERVICES[r.id]; if (!s) return null;
     const conn = g.connected_services.some((c) => c.service === r.id && c.status === "connected");

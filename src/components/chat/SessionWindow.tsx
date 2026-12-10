@@ -130,7 +130,7 @@ function Window({ s, animate }: { s: BrowserSession; animate: boolean }) {
 
 
 // ---------- live browser window (interactive) ----------
-interface LiveView { vw?: number; vh?: number; status?: string; action?: string; url?: string; title?: string; log?: { id: number; label: string; status: string }[]; alive?: boolean; ended?: boolean; shotAt?: number; shot?: string | null }
+interface LiveView { vw?: number; vh?: number; status?: string; waiting?: string; action?: string; url?: string; title?: string; log?: { id: number; label: string; status: string }[]; alive?: boolean; ended?: boolean; shotAt?: number; shot?: string | null }
 const shots = new Map<string, string>(); // last screenshot per session, kept while the page is open
 const SPECIAL = new Set(["Enter", "Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"]);
 
@@ -199,7 +199,7 @@ function LiveWindow({ s }: { s: BrowserSession }) {
   const url = view?.url && view.url !== "about:blank" ? view.url : s.url;
   const working = view?.status === "working"; const ended = view?.ended;
   return (
-    <div className={`sess live-sess ${v.plan ? "plan-open" : ""}`} role="region" aria-label={`Browser session ${s.sid}`}>
+    <div className={`sess live-sess ${v.plan ? "plan-open" : ""} ${view?.waiting && !ended ? "your-turn" : ""}`} role="region" aria-label={`Browser session ${s.sid}`}>
       <div className="sess-chrome">
         <button className="addr-btn" type="button" aria-label="Back" title="Back" disabled={ended} onClick={() => send({ type: "back" })}><Icon name="chev" size={14} className="flip" /></button>
         <form className="sess-addr" onSubmit={(e) => { e.preventDefault(); if (addr.trim()) send({ type: "goto", url: addr.trim() }); setEditing(false); (document.activeElement as HTMLElement)?.blur(); }}>
@@ -217,7 +217,8 @@ function LiveWindow({ s }: { s: BrowserSession }) {
         <div className="sess-prog" style={{ width: working ? "70%" : "0", opacity: working ? 1 : 0 }} />
         {shot ? <img ref={imgRef} className="live-shot" src={shot} alt={view?.title ? `Gogo's browser showing ${view.title}` : "Gogo's browser"} onClick={onClick} draggable={false} />
           : <div className="sim-start" style={{ opacity: 1 }}><div>{ended ? "This browser session has ended." : <><div className="spin" />Starting the browser…</>}</div></div>}
-        {working ? <div className="live-action"><span className="dot" />{view?.action}</div>
+        {view?.waiting && !working && !ended ? <div className="live-action turn">✋ Your turn: {view.waiting}</div>
+          : working ? <div className="live-action"><span className="dot" />{view?.action}</div>
           : ended ? <div className="live-action">Session ended</div>
           : err ? <div className="live-action bad">{err}</div>
           : shot && <div className="live-action hint">{focused ? "You’re in control: click, type and scroll here" : "Click the page to use it yourself"}</div>}

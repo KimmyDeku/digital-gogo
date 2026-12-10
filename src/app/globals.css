@@ -555,3 +555,8 @@ html{height:100%} body{min-height:100%}
 .sess-addr .addr-in{flex:1;min-width:0;border:0;outline:0;background:transparent;font:inherit;color:#1d1e22;padding:0}
 .sess-addr:focus-within{box-shadow:0 0 0 2px #3a64d8}
 form.sess-addr{margin:0}
+
+/* hand-over: the user's turn in the browser */
+.live-action.turn{background:#B69A63;color:#1d1e22;font-weight:600;white-space:normal;max-width:calc(100% - 220px)}
+.sess.your-turn{box-shadow:0 0 0 3px #B69A63,0 20px 50px -18px rgba(20,24,40,.45)}
+.handover-card{border-color:var(--gold)}

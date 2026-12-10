@@ -25,6 +25,8 @@ document.addEventListener("click", (e) => { document.getElementById("clicked").t
   const site = http.createServer((req, res) => {
     res.writeHead(200, { "Content-Type": "text/html" });
     if (req.url?.startsWith("/popup")) return res.end(POPUP);
+    if (req.url?.startsWith("/login")) return res.end(`<!doctype html><title>Sign in</title><form><h1>Sign in</h1><label>Email <input type="email" name="email"></label><label>Password <input type="password" name="password"></label><button>Sign in</button><a href="#">Forgot password?</a></form>`);
+    if (req.url?.startsWith("/join")) return res.end(`<!doctype html><title>Join</title><form><h1>Create your account</h1><label>Full name <input name="name"></label><label>Email <input type="email" name="email"></label><label>Password <input type="password" name="p1"></label><label>Confirm password <input type="password" name="p2"></label><button>Create account</button></form>`);
     if (req.url?.startsWith("/results")) return res.end(`<!doctype html><title>Results</title><p>Hotel Victoria Falls USD 120 per night</p><p>River Lodge USD 95 per night</p>`);
     res.end(PAGE);
   }).listen(4041);
@@ -68,6 +70,20 @@ document.addEventListener("click", (e) => { document.getElementById("clicked").t
   ok(goBlocked, "the address bar can't open local-network addresses");
   t0 = Date.now(); await eng.actOpen(entry, "http://127.0.0.1:4041/"); const openMs = Date.now() - t0;
   ok(openMs < 3000, `opening a page is quick (${openMs} ms)`);
+  // Sign-in and sign-up pages are recognised; email can be filled, the password never.
+  const login = await eng.actOpen(entry, "http://127.0.0.1:4041/login");
+  ok(login.account_form?.kind === "login", "recognises a sign-in form");
+  const join = await eng.actOpen(entry, "http://127.0.0.1:4041/join");
+  ok(join.account_form?.kind === "signup", "recognises a sign-up form");
+  const jf = await eng.actFill(entry, [{ field: "Full name", text: "Kim Munyoro" }, { field: "Email", text: "kim@example.com" }, { field: "Password", text: "secret123" }], false) as { filled: string[]; failed?: { reason: string } };
+  ok(jf.filled.length === 2 && /won.t type/.test(jf.failed?.reason || "") && (await entry.page.inputValue('[name="p1"]')) === "", "fills name and email but refuses the password");
+  eng.setWaiting(entry.sid, "user-1", "Type your password, then tap I'm done");
+  ok(eng.sessionView(entry.sid, "user-1", 0)?.waiting === "Type your password, then tap I'm done", "hand-over shows 'Your turn' in the window");
+  await eng.userInput(entry.sid, "user-1", { type: "click", x: 5, y: 5 });
+  ok(!!eng.sessionView(entry.sid, "user-1", 0)?.waiting, "the user's own clicks don't end their turn");
+  await eng.actRead(entry);
+  ok(eng.sessionView(entry.sid, "user-1", 0)?.waiting === "", "Gogo taking over again clears the hand-over");
+  await eng.actOpen(entry, "http://127.0.0.1:4041/");
   let payBlocked = ""; try { await eng.actClick(entry, "Pay now"); } catch (e) { payBlocked = (e as Error).message; }
   ok(/doesn.t press payment/.test(payBlocked) && (await entry.page.title()) !== "PAID", "refuses to press Pay");
   const view = eng.sessionView(entry.sid, "user-1", 0);

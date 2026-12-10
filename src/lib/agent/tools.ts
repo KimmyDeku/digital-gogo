@@ -11,7 +11,8 @@ import { logActivity, notify } from "@/lib/server/log";
 import { convert } from "@/lib/server/fx";
 import { searchAvailable, webSearch } from "@/lib/server/search";
 import { listEvents, searchEmail } from "@/lib/integrations/adapters";
-import { actClick, actFill, actOpen, actPress, actRead, actSearch, actType, browserAvailable, ensureSession } from "@/lib/browser/engine";
+import { actClick, actFill, actOpen, actPress, actRead, actSearch, actType, browserAvailable, ensureSession, setWaiting } from "@/lib/browser/engine";
+import { FORM_FIELDS, type FormProfile } from "@/lib/types";
 import type { ToolDef } from "./provider";
 
 export type AgentEvent =
@@ -314,6 +315,50 @@ export const TOOLS = [
     input: z.object({ key: z.enum(["Enter", "Tab", "Escape", "Backspace", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Space", "Back"]) }),
     available: () => browserAvailable(),
     async execute(i, ctx) { return browse(ctx, i.key === "Back" ? "Going back" : `Pressing ${i.key}`, (e) => actPress(e, i.key)); },
+  }),
+  tool({
+    name: "get_my_details",
+    description: "Get the user's saved personal details for filling in website forms (name, email, phone, address…). Never includes passwords. If something you need is missing, ask the user for it.",
+    input: z.object({}),
+    async execute(_i, ctx) {
+      const s = ctx.step("Looking up your details for the form");
+      const { data } = await ctx.db.from("user_preferences").select("form_profile").eq("user_id", ctx.userId).maybeSingle();
+      const p = ((data?.form_profile || {}) as FormProfile);
+      const have = Object.fromEntries(Object.entries(p).filter(([, v]) => typeof v === "string" && v.trim()));
+      const missing = FORM_FIELDS.filter(([k]) => !have[k]).map(([, l]) => l);
+      s.done("completed", Object.keys(have).length ? `Found: ${Object.keys(have).map((k) => FORM_FIELDS.find(([f]) => f === k)?.[1] || k).join(", ")}` : "None saved yet");
+      return { details: have, missing, note: Object.keys(have).length ? "Use only the details the form needs. Tell the user which details you filled in." : "No details saved. Ask the user for what this form needs (they can also save them in Settings → Personalisation)." };
+    },
+  }),
+  tool({
+    name: "save_my_details",
+    description: "Save personal details the user has just told you (e.g. their email or phone) so you can fill forms for them next time. Only save what the user gave you. Never passwords or card numbers.",
+    input: z.object({ first_name: z.string().max(80).optional(), last_name: z.string().max(80).optional(), email: z.string().max(200).optional(), phone: z.string().max(40).optional(), username: z.string().max(80).optional(), date_of_birth: z.string().max(40).optional(), address: z.string().max(200).optional(), city: z.string().max(80).optional(), postcode: z.string().max(20).optional(), country: z.string().max(80).optional() }),
+    async execute(i, ctx) {
+      const add = Object.fromEntries(Object.entries(i).filter(([, v]) => typeof v === "string" && v.trim()).map(([k, v]) => [k, (v as string).trim()]));
+      if (!Object.keys(add).length) throw new Error("Nothing to save");
+      const s = ctx.step("Saving your details for next time");
+      const { data } = await ctx.db.from("user_preferences").select("form_profile").eq("user_id", ctx.userId).maybeSingle();
+      const { error } = await ctx.db.from("user_preferences").update({ form_profile: { ...((data?.form_profile || {}) as object), ...add } }).eq("user_id", ctx.userId);
+      if (error) { s.done("failed", error.message); throw new Error(error.message); }
+      s.done("completed", Object.keys(add).map((k) => FORM_FIELDS.find(([f]) => f === k)?.[1] || k).join(", "));
+      return { saved: Object.keys(add) };
+    },
+  }),
+  tool({
+    name: "browser_hand_over",
+    description: "Hand the browser to the user for a step only they should do: typing a password or verification code, solving an 'I'm not a robot' check, paying, or choosing something personal. The session window shows 'Your turn' with your message. Call it, tell the user in one line what to do, then STOP and wait for them to say they're done.",
+    input: z.object({ reason: z.enum(["password", "verification_code", "captcha", "payment", "choice", "other"]), message: z.string().min(3).max(160).describe("Short instruction shown to the user, e.g. 'Type your Booking.com password, then tap I’m done'") }),
+    available: () => browserAvailable(),
+    async execute(i, ctx) {
+      const s = ctx.step(`Your turn: ${trunc(i.message, 70)}`);
+      const { entry } = await ensureSession(ctx.userId, ctx.conv.id, { timezone: ctx.prefs.timezone });
+      if (!ctx.sessions.some((x) => x.sid === entry.sid)) { const session = { sid: entry.sid, kind: "live" as const, title: entry.title || "Browser", url: entry.url, fields: [] }; ctx.sessions.push(session); ctx.emit({ t: "session", session }); }
+      setWaiting(entry.sid, ctx.userId, i.message);
+      ref(ctx, { kind: "handover", id: entry.sid, label: i.message });
+      s.done("waiting", "Waiting for you in the session window");
+      return { handed_over: true, note: "Stop now. The user will act in the session window and then tell you they're done; then continue (e.g. browser_read to check, or press the next button)." };
+    },
   }),
   tool({
     name: "browser_click", timeoutMs: 75_000,

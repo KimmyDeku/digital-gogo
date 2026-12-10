@@ -34,6 +34,8 @@ Gogo has its own browser. When you ask it to find flights, hotels, prices or any
 - **It does the task itself:** "open YouTube", "search for…", "fill in this form with…", "click…": Gogo does it straight away in its browser. It fills whole forms in one step (including pop-up fields like Google Flights' "Where from?", picking the suggestion), presses keys, goes back, and reads results.
 - **Fast:** it moves on as soon as a page stops changing instead of waiting for every network request, so most steps take well under a second. The window refreshes about three times a second while Gogo works.
 - **You can use the window too:** click on the page to click it, type to type into it (paste works), scroll with the mouse wheel, press `Ctrl + A` to select inside the page, use **Back**, or type an address or search words into the address bar. Handy for passwords, CAPTCHAs or paying, which Gogo leaves to you.
+- **Works like a careful person:** it types into a site's own search box, uses the site's sort and filter options, opens the top 2–3 options to check them, then recommends the best for what you care about (and says why).
+- **Signing in and signing up:** when a site needs an account, Gogo works out whether it's a sign-in or sign-up page and asks you which you want if it isn't clear (or offers to continue as a guest). It fills in your name, email, phone and address from **Settings → Personalisation → Personal details for forms**, asks you for anything missing, and can save what you tell it. It never types passwords, verification codes or card numbers: the session window turns gold and says **"Your turn"**, you type it in the window yourself and tap **I'm done**, and Gogo carries on. It asks you before pressing a final "Create account" button.
 - **Watch it in a real window (optional):** add `BROWSER_SHOW=1` to `.env.local` to see the browser on your screen too.
 - **Turn it off:** `BROWSING=off`. Some sites block automated browsers or show CAPTCHAs; Gogo says so and tries another source.
 - Browsing needs a server that can run a browser (your own computer, a VM, Render, Railway…). Serverless hosts such as Vercel can't; there Gogo falls back to the preview window with a live-search link.
@@ -76,7 +78,7 @@ Local mode is meant for trying Gogo on one computer. For a hosted, multi-user de
 ### 1. Supabase
 
 1. Create a project at [supabase.com](https://supabase.com).
-2. Run the migration: open **SQL Editor**, paste `supabase/migrations/0001_init.sql`, and run it. (Or with the Supabase CLI: `supabase link` then `supabase db push`.)
+2. Run the migrations in order: open **SQL Editor**, paste `supabase/migrations/0001_init.sql` and run it, then do the same with `0002_form_profile.sql`. (Or with the Supabase CLI: `supabase link` then `supabase db push`.)
 3. **Authentication → URL Configuration**: set **Site URL** to your app URL (e.g. `http://localhost:3000`) and add `http://localhost:3000/auth/callback` (plus your production URL's `/auth/callback`) to **Redirect URLs**.
 4. *(Optional)* **Authentication → Providers → Google**: enable it to show "Continue with Google" sign-in. (This is separate from connecting Gmail.)
 5. Copy the project URL, anon key and service-role key from **Project Settings → API**.

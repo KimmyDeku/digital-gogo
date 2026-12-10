@@ -9,7 +9,7 @@ import { ConnectModal } from "@/components/app/modals";
 import { supabaseBrowser } from "@/lib/supabase/client";
 import { LOCAL_MODE } from "@/lib/local/mode";
 import { SERVICES } from "@/lib/services";
-import { COUNTRIES, CURRENCIES, LANGUAGES, TIMEZONES, type Prefs } from "@/lib/types";
+import { COUNTRIES, CURRENCIES, FORM_FIELDS, LANGUAGES, TIMEZONES, type FormProfile, type Prefs } from "@/lib/types";
 import { fmtDay, rel } from "@/lib/dates";
 
 const TABS: [string, string][] = [["account", "Account"], ["personal", "Personalisation"], ["services", "Connected services"], ["notif", "Notifications"], ["privacy", "Privacy & data"], ["appearance", "Appearance"]];
@@ -89,8 +89,21 @@ function Personal() {
     <div className="two">{sel("timezone", TIMEZONES.includes(p.timezone) ? TIMEZONES : [p.timezone, ...TIMEZONES], "Time zone")}{sel("currency", CURRENCIES.map(([c, n]) => [c, `${c} · ${n}`] as [string, string]), "Currency")}</div>
     {sel("date_format", [["day-first", "12 December 2026"], ["month-first", "December 12, 2026"]], "Date format")}
     <FxCheck />
+    <FormDetails />
     <h3 style={{ fontSize: 19, marginTop: 22 }}>What Gogo remembers</h3><p className="small muted">Gogo notes lasting preferences you mention. Correct or delete anything here.</p>
     <Memories />
+  </>);
+}
+
+function FormDetails() {
+  const g = useGogo(); const fp = (g.prefs.form_profile || {}) as FormProfile;
+  const save = (k: keyof FormProfile, v: string) => { if ((fp[k] || "") === v.trim()) return; g.savePrefs({ form_profile: { ...fp, [k]: v.trim() } }); };
+  return (<>
+    <h3 style={{ fontSize: 19, marginTop: 22 }}>Personal details for forms</h3>
+    <p className="small muted">When a website needs your details (signing up, signing in, bookings), Gogo fills them in from here, and asks you for anything missing. It never types passwords, verification codes or card numbers; you type those yourself in the session window. Details are sent to websites only during a task you asked for, and to the AI service when Gogo needs them for a form.</p>
+    <div className="two">{FORM_FIELDS.map(([k, label]) => (
+      <div className="field" key={k}><label htmlFor={`fp-${k}`}>{label}</label>
+        <input className="input" id={`fp-${k}`} defaultValue={fp[k] || ""} type={k === "email" ? "email" : k === "phone" ? "tel" : "text"} autoComplete="off" onBlur={(e) => save(k, e.target.value)} /></div>))}</div>
   </>);
 }
 
